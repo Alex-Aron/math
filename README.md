@@ -23,7 +23,15 @@ A consumer can instantiate an implementation directly.
 inst add: math::add_ripple #(WIDTH: 8) (a, b, cin, sum, cout);
 ```
 
-Reusable consumers can take the implementation as a generic argument bounded by `math::comb_adder`. The [benchmark project](bench/adder/src/bench_adder.veryl) uses this pattern for all eight implementations, for example `adder::<math::add_brent_kung, 16>`. A new architecture can implement the prototype and plug into the same consumer. An enum paired with a generate `if` also selects at elaboration, and its defining module owns the list of supported implementations.
+Use [`math::full_add`](src/add/full_add.veryl) to select any built-in architecture and get a single `WIDTH + 1`-bit result with carry-out in the high bit. `KIND` defaults to `INFERRED`. Selection occurs at elaboration.
+
+```veryl
+import math::adder_pkg::adder_kind;
+
+inst add: math::full_add #( WIDTH: 8, KIND: adder_kind::KOGGE_STONE ) ( a, b, cin, result );
+```
+
+Reusable consumers can take the implementation as a generic argument bounded by `math::comb_adder`. The [benchmark project](bench/adder/src/bench_adder.veryl) uses this pattern for all eight implementations, for example `adder::<math::add_brent_kung, 16>`. A new architecture can implement the prototype and plug into the same consumer.
 
 ## Primitives
 
@@ -31,31 +39,36 @@ Reusable consumers can take the implementation as a generic argument bounded by 
 
 ## Integer multipliers
 
-All multiplier entry points take an implementation and independent positive operand widths. Widths default to 16. The named `A_SIGNED` and `B_SIGNED` parameters default to `false` and independently select two’s-complement interpretation. The exact product `p` has `A_WIDTH + B_WIDTH` bits and is interpreted as signed when either operand is signed.
+All multipliers share independent positive operand widths defaulting to 16. [`comb_multiplier`](src/mul/comb/comb_multiplier.veryl), [`pipe_multiplier`](src/mul/pipe/pipe_multiplier.veryl), and [`iter_multiplier`](src/mul/iter/iter_multiplier.veryl) define the combinational, fixed-latency, and ready/valid contracts for direct instantiation or generic bounds. The named `A_SIGNED` and `B_SIGNED` parameters default to `false` and independently select two’s-complement interpretation. The exact product `p` has `A_WIDTH + B_WIDTH` bits and is interpreted as signed when either operand is signed.
 
-| Entry point | Implementations | Timing |
+| Module | Contract | Architecture |
 | --- | --- | --- |
-| [`math::mul_comb`](src/mul/comb/mul_comb.veryl) | `mul_inferred`, `mul_array`, `mul_wallace`, `mul_dadda` | Combinational |
-| [`math::mul_pipe`](src/mul/pipe/mul_pipe.veryl) | `mul_pipe_inferred` | Fixed latency, one input per cycle |
-| [`math::mul_iter`](src/mul/iter/mul_iter.veryl) | `mul_iter_shift_add` | Ready/valid, one transaction in flight |
+| [`math::mul_inferred`](src/mul/comb/mul_inferred.veryl) | Combinational | Native multiplication baseline |
+| [`math::mul_array`](src/mul/comb/mul_array.veryl) | Combinational | Radix-2 carry-save array |
+| [`math::mul_wallace`](src/mul/comb/mul_wallace.veryl) | Combinational | Radix-2 Wallace carry-save tree |
+| [`math::mul_dadda`](src/mul/comb/mul_dadda.veryl) | Combinational | Radix-2 Dadda column reduction tree |
+| [`math::mul_pipe_inferred`](src/mul/pipe/mul_pipe_inferred.veryl) | Fixed latency (`LATENCY >= 1`) | Registered inferred product |
+| [`math::mul_iter_shift_add`](src/mul/iter/mul_iter_shift_add.veryl) | Ready/valid iterative | Shift-and-add (`B_WIDTH` compute cycles) |
 
-Import the wrapper to use its short name. This instance multiplies a signed 16-bit operand by an unsigned 8-bit operand and produces a signed 24-bit product.
+Instantiate an implementation directly with named parameters, or accept a module bounded by one of the multiplier prototypes in a generic wrapper. This example multiplies a signed 16-bit operand by an unsigned 8-bit operand and produces a signed 24-bit product.
 
 ```veryl
-import math::mul_comb;
-
 module mixed_product (
     a: input logic<16>,
     b: input logic<8>,
     p: output logic<24>,
 ) {
-    inst product: mul_comb::<math::mul_dadda, 16, 8> #(A_SIGNED: true) (a, b, p);
+    inst product: math::mul_dadda #(
+        A_WIDTH : 16  ,
+        B_WIDTH : 8   ,
+        A_SIGNED: true,
+    ) (a, b, p);
 }
 ```
 
 The array reduces radix-2 partial products in a carry-save chain. Wallace compresses available triples of rows in parallel. Dadda reduces individual columns to predetermined height targets. The three structural combinational architectures share the signed partial-product generator. [Wallace and Dadda reduction](https://www.ece.ucdavis.edu/~vojin/CLASSES/EEC280/Fall99/Arith-Chapter-v6.PDF)
 
-`mul_pipe` has `i_valid` and `o_valid` and accepts one input per cycle. For input sampled at edge `n`, a downstream register can capture its product at `n + LATENCY`. `LATENCY` defaults to 1. The first stage computes the inferred product and any additional stages delay data and validity together.
+`pipe_multiplier` has `i_valid` and `o_valid` and accepts one input per cycle. For input sampled at edge `n`, a downstream register can capture its product at `n + LATENCY`. `LATENCY` defaults to 1. In `mul_pipe_inferred`, the first stage computes the inferred product and any additional stages delay data and validity together.
 
 For a continuous stream, omit `i_valid` and `o_valid`. The input defaults high and the output is left open. Start capturing results `LATENCY` clocks after the first sample after reset. Connect the valid ports to track bubbles when inputs are intermittent. With the default 16-bit operands, the inferred implementation can be instantiated in one line. [Veryl port defaults](https://doc.veryl-lang.org/book/05_language_reference/07_module.html#default-value-of-port)
 
@@ -63,7 +76,9 @@ For a continuous stream, omit `i_valid` and `o_valid`. The input defaults high a
 inst product: math::mul_pipe_inferred #(LATENCY: 3) (clk, rst, a, b, p);
 ```
 
-`mul_iter` transfers input when `i_valid` and `i_ready` are high at a sampling edge, and transfers output when `o_valid` and `o_ready` are high. Its shift-and-add implementation consumes `B_WIDTH` compute cycles after acceptance. The earliest output transfer is `B_WIDTH + 1` cycles after the input transfer, and the minimum initiation interval is `B_WIDTH + 2`. Data and `o_valid` hold while stalled. Both sequential interfaces use Veryl’s generic `reset` type (governed by `[build].reset_type`) to flush transactions.
+`iter_multiplier` accepts operands when the input `i_valid` and output `o_ready` are high at a sampling edge. It transfers a product when the output `o_valid` and input `i_ready` are high. `mul_iter_shift_add` consumes `B_WIDTH` compute cycles after acceptance. The earliest output transfer is `B_WIDTH + 1` cycles after the input transfer, and the minimum initiation interval is `B_WIDTH + 2`. Data and `o_valid` hold while stalled. Both sequential interfaces use Veryl’s generic `reset` type (governed by `[build].reset_type`) to flush transactions.
+
+When migrating named connections from published `0.1.0`, connect the old `i_ready` signal to `o_ready` and the old `o_ready` signal to `i_ready`.
 
 The [pipeline WaveDrom example](src/mul/pipe/mul_pipe_inferred.veryl) shows back-to-back inputs and a bubble. The [iterative example](src/mul/iter/mul_iter_shift_add.veryl) shows computation, stalls, and output transfer. Both render on their generated API pages.
 
@@ -97,7 +112,7 @@ The ripple baseline uses inline full-adder equations. A trial that instantiated 
 
 The [multiplier tests](examples/test_mul_comb.veryl) check all four signedness combinations against widened multiplication across 15 width pairs, including exhaustive small cases. The [sequential tests](examples/test_mul_seq.veryl) verify pipeline delays and bubbles, iterative transfer timing and stalls, and reset during pending work.
 
-The [multiplier benchmark project](bench/mul/src/bench_mul.veryl) exercises all three public wrapper imports. From that project's directory, these runs produce comparable unsigned 8 × 8 combinational estimates and separate reports for the sequential implementations.
+The [multiplier benchmark project](bench/mul/src/bench_mul.veryl) binds implementations through all three multiplier prototypes (`comb_multiplier`, `pipe_multiplier`, and `iter_multiplier`). From that project's directory, these runs produce comparable unsigned 8 × 8 combinational estimates and separate reports for the sequential implementations.
 
 ```sh
 mkdir -p target/smoke

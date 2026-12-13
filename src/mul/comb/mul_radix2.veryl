@@ -20,9 +20,13 @@ package mul_radix2_weights {
 }
 
 module mul_radix2 #(
-    param A_WIDTH : u32   = 16   ,
-    param B_WIDTH : u32   = 16   ,
+    /// Bit width of operand a (must be >= 1).
+    param A_WIDTH: u32 = 16,
+    /// Bit width of operand b (must be >= 1).
+    param B_WIDTH: u32 = 16,
+    /// Interpret a as signed two's complement when true, unsigned when false.
     param A_SIGNED: bbool = false,
+    /// Interpret b as signed two's complement when true, unsigned when false.
     param B_SIGNED: bbool = false,
 ) (
     /// Multiplicand operand (two's complement when A_SIGNED is true).

@@ -6,6 +6,7 @@
 /// A multiplexer selects each upper block's sum and carry-out using the actual
 /// incoming carry. The final block may be shorter.
 pub module add_carry_select for comb_adder #(
+    /// Operand and sum width in bits (must be >= 1).
     param WIDTH: u32 = 16,
 ) (
     /// First unsigned addend.

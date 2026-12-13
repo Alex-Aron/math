@@ -7,9 +7,13 @@
 /// parallel. The reduction takes logarithmically many levels in the number
 /// of rows and ends with a carry-propagate addition.
 pub module mul_wallace for comb_multiplier #(
-    param A_WIDTH : u32   = 16   ,
-    param B_WIDTH : u32   = 16   ,
+    /// Bit width of operand a (must be >= 1).
+    param A_WIDTH: u32 = 16,
+    /// Bit width of operand b (must be >= 1).
+    param B_WIDTH: u32 = 16,
+    /// Interpret a as signed two's complement when true, unsigned when false.
     param A_SIGNED: bbool = false,
+    /// Interpret b as signed two's complement when true, unsigned when false.
     param B_SIGNED: bbool = false,
 ) (
     /// First factor operand (two's complement when A_SIGNED is true).

@@ -6,6 +6,7 @@
 /// The network doubles the carry distance at each level. For `WIDTH >= 2`,
 /// it uses `$clog2(WIDTH)` levels and `O(WIDTH * log2(WIDTH))` prefix cells.
 pub module add_kogge_stone for comb_adder #(
+    /// Operand and sum width in bits (must be >= 1).
     param WIDTH: u32 = 16,
 ) (
     /// First unsigned addend.

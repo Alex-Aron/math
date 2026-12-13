@@ -10,6 +10,68 @@ package mul_seq_test_reference {
     }
 }
 
+module pipe_test_case::<MUL: pipe_multiplier, A_WIDTH: u32 = 16, B_WIDTH: u32 = 16> #(
+    param A_SIGNED: bbool = false,
+    param B_SIGNED: bbool = false,
+    param LATENCY : u32   = 1    ,
+) (
+    clk    : input  clock                          ,
+    rst    : input  reset                          ,
+    i_valid: input  logic                    = 1'b1,
+    a      : input  logic<A_WIDTH>                 ,
+    b      : input  logic<B_WIDTH>                 ,
+    o_valid: output logic                    = _   ,
+    p      : output logic<A_WIDTH + B_WIDTH>       ,
+) {
+    inst dut: MUL #(
+        A_WIDTH : A_WIDTH ,
+        B_WIDTH : B_WIDTH ,
+        A_SIGNED: A_SIGNED,
+        B_SIGNED: B_SIGNED,
+        LATENCY : LATENCY ,
+    ) (
+        clk      ,
+        rst      ,
+        i_valid  ,
+        a        ,
+        b        ,
+        o_valid  ,
+        p        ,
+    );
+}
+
+module iter_test_case::<MUL: iter_multiplier, A_WIDTH: u32 = 16, B_WIDTH: u32 = 16> #(
+    param A_SIGNED: bbool = false,
+    param B_SIGNED: bbool = false,
+) (
+    clk    : input  clock                   ,
+    rst    : input  reset                   ,
+    i_valid: input  logic                   ,
+    o_ready: output logic                   ,
+    a      : input  logic<A_WIDTH>          ,
+    b      : input  logic<B_WIDTH>          ,
+    o_valid: output logic                   ,
+    i_ready: input  logic                   ,
+    p      : output logic<A_WIDTH + B_WIDTH>,
+) {
+    inst dut: MUL #(
+        A_WIDTH : A_WIDTH ,
+        B_WIDTH : B_WIDTH ,
+        A_SIGNED: A_SIGNED,
+        B_SIGNED: B_SIGNED,
+    ) (
+        clk      ,
+        rst      ,
+        i_valid  ,
+        o_ready  ,
+        a        ,
+        b        ,
+        o_valid  ,
+        i_ready  ,
+        p        ,
+    );
+}
+
 #[test(test_mul_pipe)]
 module test_mul_pipe {
     inst clk: $tb::clock_gen;
@@ -28,7 +90,7 @@ module test_mul_pipe {
     var valid_history: logic<3>       ;
 
     for signs in 0..4 :sign_case {
-        inst one: mul_pipe::<mul_pipe_inferred, 3, 2> #(
+        inst one: pipe_test_case::<mul_pipe_inferred, 3, 2> #(
             A_SIGNED: signs >= 2,
             B_SIGNED: signs % 2 == 1,
             LATENCY : 1             ,
@@ -41,7 +103,7 @@ module test_mul_pipe {
             o_valid: valid_one[signs],
             p      : p_one[signs]    ,
         );
-        inst three: mul_pipe::<mul_pipe_inferred, 3, 2> #(
+        inst three: pipe_test_case::<mul_pipe_inferred, 3, 2> #(
             A_SIGNED: signs >= 2,
             B_SIGNED: signs % 2 == 1,
             LATENCY : 3             ,
@@ -142,7 +204,7 @@ module test_mul_pipe_defaults {
     var direct_product: logic<5>;
     var o_valid       : logic   ;
 
-    inst stream: mul_pipe::<mul_pipe_inferred, 3, 2> #( LATENCY: 2 ) ( clk, rst, a, b, p );
+    inst stream: pipe_test_case::<mul_pipe_inferred, 3, 2> #( LATENCY: 2 ) ( clk, rst, a, b, p );
     inst direct: mul_pipe_inferred #(
         A_WIDTH: 3,
         B_WIDTH: 2,
@@ -192,56 +254,58 @@ module test_mul_iter {
     var a          : logic<3>   ;
     var b          : logic<2>   ;
     var i_valid    : logic      ;
-    var o_ready    : logic      ;
-    var i_ready    : logic<4>   ;
+    var i_ready    : logic      ;
+    var o_ready    : logic<4>   ;
     var o_valid    : logic<4>   ;
     var products   : logic<4, 5>;
-    var one_i_ready: logic      ;
+    var one_o_ready: logic      ;
     var one_o_valid: logic      ;
     var one_product: logic<2>   ;
 
     for signs in 0..4 :sign_case {
-        inst dut: mul_iter::<mul_iter_shift_add, 3, 2> #(
+        inst dut: iter_test_case::<mul_iter_shift_add, 3, 2> #(
             A_SIGNED: signs >= 2,
             B_SIGNED: signs % 2 == 1,
         ) (
             clk                     ,
             rst                     ,
             i_valid                 ,
-            i_ready: i_ready[signs] ,
+            o_ready: o_ready[signs] ,
             a                       ,
             b                       ,
             o_valid: o_valid[signs] ,
-            o_ready                 ,
+            i_ready                 ,
             p      : products[signs],
         );
     }
-    inst one: mul_iter::<mul_iter_shift_add, 1, 1> #(
+    inst one: mul_iter_shift_add #(
+        A_WIDTH : 1    ,
+        B_WIDTH : 1    ,
         A_SIGNED: false,
         B_SIGNED: true ,
     ) (
         clk                 ,
         rst                 ,
         i_valid             ,
-        i_ready: one_i_ready,
+        o_ready: one_o_ready,
         a      : a[0]       ,
         b      : b[0]       ,
         o_valid: one_o_valid,
-        o_ready             ,
+        i_ready             ,
         p      : one_product,
     );
 
     function reset_all () {
         rst.assert();
-        $assert(i_ready == '1 && o_valid == '0 && one_i_ready && !one_o_valid);
+        $assert(o_ready == '1 && o_valid == '0 && one_o_ready && !one_o_valid);
     }
 
     function submit (
         x: input logic<3>,
         y: input logic<2>,
     ) {
-        $assert(i_ready == '1 && o_valid == '0 && one_i_ready && !one_o_valid);
-        o_ready = 0;
+        $assert(o_ready == '1 && o_valid == '0 && one_o_ready && !one_o_valid);
+        i_ready = 0;
         i_valid = 1;
         a       = x;
         b       = y;
@@ -249,7 +313,7 @@ module test_mul_iter {
         i_valid = 0;
         a       = ~x;
         b       = ~y;
-        $assert(i_ready == '0 && o_valid == '0 && !one_i_ready && !one_o_valid);
+        $assert(o_ready == '0 && o_valid == '0 && !one_o_ready && !one_o_valid);
     }
 
     function run_to_completion (
@@ -263,7 +327,7 @@ module test_mul_iter {
         let expected_one: logic<2> = if x[0] && y[0] ? 3 : 0;
         clk.next();
         for _cycle in 0..(stall + 1) {
-            $assert(i_ready == '0 && o_valid == '1 && !one_i_ready && one_o_valid);
+            $assert(o_ready == '0 && o_valid == '1 && !one_o_ready && one_o_valid);
             $assert(one_product == expected_one, "1x1 mixed-sign product is wrong");
             for signs in 0..4 {
                 $assert(
@@ -282,16 +346,16 @@ module test_mul_iter {
             }
         }
         i_valid = 0;
-        o_ready = 1;
+        i_ready = 1;
         clk.next();
-        $assert(i_ready == '1 && o_valid == '0 && one_i_ready && !one_o_valid);
+        $assert(o_ready == '1 && o_valid == '0 && one_o_ready && !one_o_valid);
     }
 
     initial {
         a       = 0;
         b       = 0;
         i_valid = 0;
-        o_ready = 0;
+        i_ready = 0;
         reset_all();
         submit(7, 3);
         clk.next();

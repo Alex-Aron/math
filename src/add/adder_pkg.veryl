@@ -1,0 +1,14 @@
+/// Types shared by the combinational adder entry points.
+pub package adder_pkg {
+    /// Architecture selected at elaboration by `full_add`.
+    enum adder_kind: bit<3> {
+        INFERRED,
+        RIPPLE,
+        BRENT_KUNG,
+        KOGGE_STONE,
+        SKLANSKY,
+        HAN_CARLSON,
+        CARRY_SELECT,
+        CARRY_SKIP,
+    }
+}

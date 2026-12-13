@@ -4,6 +4,7 @@
 /// holds the low `WIDTH` bits and `cout` holds bit `WIDTH`.
 /// Signed overflow is outside this interface.
 pub proto module comb_adder #(
+    /// Operand and sum width in bits (must be >= 1).
     param WIDTH: u32 = 16,
 ) (
     /// First unsigned addend.

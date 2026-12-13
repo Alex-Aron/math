@@ -9,6 +9,7 @@
 /// The prefix network spans one node per two-bit group. The local step also
 /// computes the last carry when `WIDTH` is odd.
 pub module add_han_carlson for comb_adder #(
+    /// Operand and sum width in bits (must be >= 1).
     param WIDTH: u32 = 16,
 ) (
     /// First unsigned addend.

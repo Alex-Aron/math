@@ -21,9 +21,10 @@ Do not sacrifice correctness for a better synthesis estimate. Do not claim that 
 ### Current library
 
 - `comb_adder` defines the common interface for `add_inferred`, `add_ripple`, `add_brent_kung`, `add_kogge_stone`, `add_sklansky`, `add_han_carlson`, `add_carry_select`, and `add_carry_skip`.
+- `full_add` selects a built-in adder with `adder_pkg::adder_kind` at elaboration and packs `cout` and `sum` into one result.
 - `compressor_3_2` is the public one-bit compressor and can also be used as a full adder.
-- `mul_comb` selects `mul_inferred`, `mul_array`, `mul_wallace`, or `mul_dadda`. All four support independent widths and all four signedness combinations.
-- `mul_pipe` selects `mul_pipe_inferred` for fixed-latency throughput of one input per cycle. `mul_iter` selects `mul_iter_shift_add` for ready/valid shift-and-add multiplication.
+- `comb_multiplier` defines the shared combinational interface for `mul_inferred`, `mul_array`, `mul_wallace`, and `mul_dadda`. All four support independent widths and all four signedness combinations.
+- `pipe_multiplier` defines the fixed-latency interface implemented by `mul_pipe_inferred` for throughput of one input per cycle. `iter_multiplier` defines the ready/valid interface implemented by `mul_iter_shift_add` for iterative shift-and-add multiplication.
 - Veryl 0.23.0 is the verified toolchain for the native tests and synthesis smoke projects. Registry publication is pending a public repository URL, a license selection, and an initial Git release.
 
 ## 2. Working with this repository
@@ -54,12 +55,13 @@ When handing off, summarize files changed, arithmetic decisions, exact commands 
 - External consumers should use the ordinary Veryl dependency namespace `math::`, e.g. `math::mul_wallace`. `$math::` is an aspirational std-like namespace, not assumed to be supported for registry dependencies. `$std::` belongs to the built-in standard library.
 - Export intentional public modules, prototypes, types, and constants only. Keep internal helpers private where supported.
 - Use `snake_case` for module, signal, and file names, `UPPER_SNAKE_CASE` for elaboration parameters and constants, and the repository's existing convention for enum members.
+- Port prefixes follow declared direction. Use `i_` for inputs and `o_` for outputs.
 - Prefer descriptive architecture names: `add_ripple`, `add_kogge_stone`, `mul_array`, `mul_dadda`, `mul_booth4`, `div_restoring`.
 - Name inferred operator baselines `add_inferred`, `mul_inferred`, etc.
 - For equivalent operations, use identical port names, parameter semantics, output widths, and arithmetic behavior. Do not hide latency differences behind identical-looking interfaces.
 - Use Veryl module prototypes and generic bounds for interchangeable implementations when the installed compiler supports the required constructs. Verify compatibility in a real generic consumer; do not merely declare matching-looking interfaces.
 - Use separate combinational, fixed-latency pipelined, and iterative/handshaked contracts. Timing is part of the public API.
-- Multiplier wrappers specialize on the implementation module and the two operand widths. For example, `import math::mul_comb;` allows `mul_comb::<math::mul_dadda, 16, 8>`. Keep signedness and pipeline latency as named instance parameters.
+- Export shared operation prototypes (`comb_adder`, `comb_multiplier`, `pipe_multiplier`, `iter_multiplier`) for generic consumers, alongside standalone implementations instantiated directly with named parameters (for example `math::mul_dadda #(A_WIDTH: 16, B_WIDTH: 8, A_SIGNED: true)`).
 - Do not introduce a large selector module or a global configuration package prematurely. Compose reusable blocks once real implementations demonstrate the need.
 
 ## 4. Repository layout
@@ -75,9 +77,9 @@ math/
     primitives/    # One-bit 3:2 compressor
     add/           # Carry-propagate adder prototype and architectures
     mul/
-      comb/        # Combinational prototype, wrapper, and radix-2 architectures
-      pipe/        # Fixed-latency prototype, wrapper, and registered baseline
-      iter/        # Ready/valid prototype, wrapper, and iterative shift-and-add
+      comb/        # Combinational prototype and radix-2 architectures
+      pipe/        # Fixed-latency prototype and registered baseline
+      iter/        # Ready/valid prototype and iterative shift-and-add
   examples/        # Native tests discovered by the root project
   scripts/         # Local API documentation build
   bench/
@@ -112,7 +114,7 @@ All three multiplier contracts share these operand parameters and ports.
 
 The product is interpreted as signed if either operand is signed, and unsigned otherwise. Inferred mixed-sign arithmetic explicitly zero-extends unsigned operands and sign-extends signed operands. The structural array and trees invert negative-weight radix-2 digits and add a width-limited correction. All variants retain exactly the specified product width.
 
-`comb_multiplier` is the prototype for `mul_comb`. `pipe_multiplier` adds `clk`, `rst` (`reset`), `i_valid`, `o_valid`, and `LATENCY >= 1`. A pipeline accepts one input per cycle and an input sampled at edge `n` can be captured downstream at edge `n + LATENCY`. `iter_multiplier` also exposes `i_ready` and `o_ready`. The shift-and-add implementation computes one multiplier bit per cycle, holds a pending result under backpressure, and has a minimum interval of `B_WIDTH + 2` cycles between input transfers.
+`comb_multiplier` is the combinational contract. `pipe_multiplier` adds `clk`, `rst` (`reset`), `i_valid`, `o_valid`, and `LATENCY >= 1`. A pipeline accepts one input per cycle and an input sampled at edge `n` can be captured downstream at edge `n + LATENCY`. `iter_multiplier` asserts `o_ready` when it can accept operands and samples `i_ready` to tell when downstream can accept the product. The shift-and-add implementation computes one multiplier bit per cycle, holds a pending result under backpressure, and has a minimum interval of `B_WIDTH + 2` cycles between input transfers.
 
 The fixed-latency pipeline defaults `i_valid` high and allows `o_valid` to be omitted. A continuous-stream caller that omits `o_valid` tracks the pipe fill after reset and captures the first sample at the documented latency.
 

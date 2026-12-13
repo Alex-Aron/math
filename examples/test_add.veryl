@@ -185,3 +185,69 @@ module test_add {
         $finish();
     }
 }
+
+#[test(test_full_add)]
+module test_full_add {
+    import adder_pkg::adder_kind;
+
+    const COUNT: u32                = 8;
+    const KINDS: adder_kind [COUNT] = '{
+        adder_kind::INFERRED, adder_kind::RIPPLE, adder_kind::BRENT_KUNG, adder_kind::KOGGE_STONE, adder_kind::SKLANSKY,
+        adder_kind::HAN_CARLSON, adder_kind::CARRY_SELECT, adder_kind::CARRY_SKIP,
+    };
+
+    inst clock_gen: $tb::clock_gen;
+    var a             : logic<5>        ;
+    var b             : logic<5>        ;
+    var cin           : logic           ;
+    var results       : logic<6> [COUNT];
+    var default_result: logic<6>        ;
+
+    for i in 0..COUNT :architectures {
+        inst dut: full_add #(
+            WIDTH: 5       ,
+            KIND : KINDS[i],
+        ) (
+            a                 ,
+            b                 ,
+            cin               ,
+            result: results[i],
+        );
+    }
+    inst baseline: full_add #(
+        WIDTH: 5,
+    ) (
+        a                     ,
+        b                     ,
+        cin                   ,
+        result: default_result,
+    );
+
+    initial {
+        for x in 0..32 {
+            for y in 0..32 {
+                for carry in 0..2 {
+                    a   = x as 5;
+                    b   = y as 5;
+                    cin = carry as 1;
+                    clock_gen.next();
+                    let expected: logic<6> = (x + y + carry) as 6;
+                    for i in 0..COUNT {
+                        $assert(
+                            results[i] == expected,
+                            "full_add kind=%d a=%d b=%d cin=%d expected=%d actual=%d",
+                            KINDS[i],
+                            x,
+                            y,
+                            carry,
+                            expected,
+                            results[i],
+                        );
+                    }
+                    $assert(default_result == expected, "full_add default a=%d b=%d cin=%d", x, y, carry);
+                }
+            }
+        }
+        $finish();
+    }
+}

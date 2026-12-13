@@ -1,0 +1,45 @@
+/// Selects a combinational adder and returns the carry and sum in one vector.
+///
+/// Operands are unsigned. With `WIDTH >= 1`, `result` has `WIDTH + 1` bits
+/// and equals `a + b + cin`. Its highest bit is the unsigned carry-out.
+/// `KIND` selects one implementation at elaboration.
+pub module full_add #(
+    /// Operand width in bits.
+    param WIDTH: u32 = 16,
+    /// Combinational architecture.
+    param KIND: adder_pkg::adder_kind = adder_pkg::adder_kind::INFERRED,
+) (
+    /// First unsigned addend.
+    a: input logic<WIDTH>,
+    /// Second unsigned addend.
+    b: input logic<WIDTH>,
+    /// Carry-in bit.
+    cin: input logic,
+    /// Full unsigned result, including carry-out.
+    result: output logic<WIDTH + 1>,
+) {
+    import adder_pkg::adder_kind;
+
+    var sum : logic<WIDTH>;
+    var cout: logic       ;
+
+    if KIND == adder_kind::RIPPLE :selected {
+        inst impl: add_ripple #( WIDTH ) ( a, b, cin, sum, cout );
+    } else if KIND == adder_kind::BRENT_KUNG {
+        inst impl: add_brent_kung #( WIDTH ) ( a, b, cin, sum, cout );
+    } else if KIND == adder_kind::KOGGE_STONE {
+        inst impl: add_kogge_stone #( WIDTH ) ( a, b, cin, sum, cout );
+    } else if KIND == adder_kind::SKLANSKY {
+        inst impl: add_sklansky #( WIDTH ) ( a, b, cin, sum, cout );
+    } else if KIND == adder_kind::HAN_CARLSON {
+        inst impl: add_han_carlson #( WIDTH ) ( a, b, cin, sum, cout );
+    } else if KIND == adder_kind::CARRY_SELECT {
+        inst impl: add_carry_select #( WIDTH ) ( a, b, cin, sum, cout );
+    } else if KIND == adder_kind::CARRY_SKIP {
+        inst impl: add_carry_skip #( WIDTH ) ( a, b, cin, sum, cout );
+    } else {
+        inst impl: add_inferred #( WIDTH ) ( a, b, cin, sum, cout );
+    }
+
+    assign result = {cout, sum};
+}

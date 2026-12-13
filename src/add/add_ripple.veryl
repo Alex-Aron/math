@@ -6,6 +6,7 @@
 /// The carry chain has one stage per bit, so its logic depth grows linearly
 /// with `WIDTH`.
 pub module add_ripple for comb_adder #(
+    /// Operand and sum width in bits (must be >= 1).
     param WIDTH: u32 = 16,
 ) (
     /// First unsigned addend.

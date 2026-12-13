@@ -6,6 +6,7 @@
 /// The sparse upsweep and downsweep use `O(WIDTH)` prefix cells. For
 /// `WIDTH >= 2`, the network has up to `2 * $clog2(WIDTH) - 1` prefix levels.
 pub module add_brent_kung for comb_adder #(
+    /// Operand and sum width in bits (must be >= 1).
     param WIDTH: u32 = 16,
 ) (
     /// First unsigned addend.

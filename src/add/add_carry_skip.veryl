@@ -6,6 +6,7 @@
 /// carry directly when all bits in that block propagate. The final block
 /// may be shorter.
 pub module add_carry_skip for comb_adder #(
+    /// Operand and sum width in bits (must be >= 1).
     param WIDTH: u32 = 16,
 ) (
     /// First unsigned addend.

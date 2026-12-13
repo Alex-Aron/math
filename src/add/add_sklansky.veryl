@@ -7,6 +7,7 @@
 /// columns in its upper half. For `WIDTH >= 2`, the network has
 /// `$clog2(WIDTH)` levels. Fanout grows at the larger group boundaries.
 pub module add_sklansky for comb_adder #(
+    /// Operand and sum width in bits (must be >= 1).
     param WIDTH: u32 = 16,
 ) (
     /// First unsigned addend.
