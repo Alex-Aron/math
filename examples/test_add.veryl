@@ -1,0 +1,147 @@
+module add_test_case::<ADD: comb_adder> #(
+    param WIDTH: u32 = 16,
+) (
+    x     : input  logic<64>,
+    y     : input  logic<64>,
+    cin   : input  logic    ,
+    result: output logic<65>,
+) {
+    var sum : logic<WIDTH>;
+    var cout: logic       ;
+    inst dut: ADD #(
+        WIDTH: WIDTH,
+    ) (
+        a   : x[WIDTH - 1:0],
+        b   : y[WIDTH - 1:0],
+        cin                 ,
+        sum                 ,
+        cout                ,
+    );
+    assign result = {cout, sum} as 65;
+}
+
+#[test(test_add)]
+module test_add {
+    const SEED       : u64               = 42;
+    const WIDTH_COUNT: u32               = 15;
+    const WIDTHS     : u32 [WIDTH_COUNT] = '{1, 2, 3, 4, 5, 7, 8, 9, 16, 17, 31, 32, 33, 63, 64};
+    inst clock_gen: $tb::clock_gen;
+    var rng        : $tb::random::<u64>                  ;
+    var a          : logic             <64>              ;
+    var b          : logic             <64>              ;
+    var cin        : logic                               ;
+    var inferred   : logic             <65> [WIDTH_COUNT];
+    var ripple     : logic             <65> [WIDTH_COUNT];
+    var brent_kung : logic             <65> [WIDTH_COUNT];
+    var kogge_stone: logic             <65> [WIDTH_COUNT];
+
+    for i in 0..WIDTH_COUNT :width_case {
+        const WIDTH: u32 = WIDTHS[i];
+        inst inferred_dut: add_test_case::<add_inferred> #(
+            WIDTH: WIDTH,
+        ) (
+            x     : a          ,
+            y     : b          ,
+            cin                ,
+            result: inferred[i],
+        );
+        inst ripple_dut: add_test_case::<add_ripple> #(
+            WIDTH: WIDTH,
+        ) (
+            x     : a        ,
+            y     : b        ,
+            cin              ,
+            result: ripple[i],
+        );
+        inst brent_kung_dut: add_test_case::<add_brent_kung> #(
+            WIDTH: WIDTH,
+        ) (
+            x     : a            ,
+            y     : b            ,
+            cin                  ,
+            result: brent_kung[i],
+        );
+        inst kogge_stone_dut: add_test_case::<add_kogge_stone> #(
+            WIDTH: WIDTH,
+        ) (
+            x     : a             ,
+            y     : b             ,
+            cin                   ,
+            result: kogge_stone[i],
+        );
+    }
+
+    function check_result (
+        architecture: input string    ,
+        width       : input u32       ,
+        x           : input logic <65>,
+        y           : input logic <65>,
+        carry_in    : input logic     ,
+        expected    : input logic <65>,
+        actual      : input logic <65>,
+    ) {
+        $assert(
+            actual == expected,
+            "%s WIDTH=%d a=%h b=%h cin=%b expected=%h actual=%h seed=%d",
+            architecture,
+            width,
+            x,
+            y,
+            carry_in,
+            expected,
+            actual,
+            SEED,
+        );
+    }
+
+    function check (
+        x       : input logic<64>,
+        y       : input logic<64>,
+        carry_in: input logic    ,
+    ) {
+        a   = x;
+        b   = y;
+        cin = carry_in;
+        clock_gen.next();
+        for i in 0..WIDTH_COUNT {
+            let width: u32 = WIDTHS[i];
+            // A 65-bit mask works for WIDTH=64 and leaves room for the result carry.
+            let mask    : logic<65> = (65'd1 << width) - 65'd1;
+            let a_ref   : logic<65> = (x as 65) & mask;
+            let b_ref   : logic<65> = (y as 65) & mask;
+            let expected: logic<65> = a_ref + b_ref + (carry_in as 65);
+            check_result("add_inferred", width, a_ref, b_ref, carry_in, expected, inferred[i]);
+            check_result("add_ripple", width, a_ref, b_ref, carry_in, expected, ripple[i]);
+            check_result("add_brent_kung", width, a_ref, b_ref, carry_in, expected, brent_kung[i]);
+            check_result("add_kogge_stone", width, a_ref, b_ref, carry_in, expected, kogge_stone[i]);
+        }
+    }
+
+    initial {
+        // Slicing these inputs exercises all operand pairs for widths 1 through 4.
+        for x in 0..16 {
+            for y in 0..16 {
+                check(x as 64, y as 64, 0);
+                check(x as 64, y as 64, 1);
+            }
+        }
+
+        check('1, '1, 0);
+        check('1, '1, 1);
+        check('1, 0, 1);
+        check(64'hAAAA_AAAA_AAAA_AAAA, 64'h5555_5555_5555_5555, 1);
+        for i in 0..64 {
+            let bit_at_i: logic<64> = 64'd1 << i;
+            check(bit_at_i, bit_at_i, 0);
+            check(bit_at_i - 64'd1, 64'd1, 0);
+        }
+
+        rng.seed(SEED);
+        for i in 0..256 {
+            let x: u64 = rng.get();
+            let y: u64 = rng.get();
+            check(x, y, i as 1);
+        }
+        $finish();
+    }
+}

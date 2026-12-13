@@ -1,0 +1,199 @@
+// Specialize on signedness so Veryl elaborates each interpretation independently.
+module mul_test_signed::<IMPL: comb_multiplier, A_SIGNED: bbool, B_SIGNED: bbool> #(
+    param A_WIDTH: u32 = 16,
+    param B_WIDTH: u32 = 16,
+) (
+    a: input  logic<A_WIDTH>          ,
+    b: input  logic<B_WIDTH>          ,
+    p: output logic<A_WIDTH + B_WIDTH>,
+) {
+    inst dut: IMPL #( A_WIDTH: A_WIDTH, B_WIDTH: B_WIDTH, A_SIGNED: A_SIGNED, B_SIGNED: B_SIGNED ) ( a, b, p );
+}
+
+module mul_test_case::<IMPL: comb_multiplier> #(
+    param A_WIDTH: u32 = 16,
+    param B_WIDTH: u32 = 16,
+) (
+    x       : input  logic<64>    ,
+    y       : input  logic<64>    ,
+    products: output logic<4, 128>,
+) {
+    let a : logic<A_WIDTH>           = x[A_WIDTH - 1:0];
+    let b : logic<B_WIDTH>           = y[B_WIDTH - 1:0];
+    var uu: logic<A_WIDTH + B_WIDTH>;
+    var us: logic<A_WIDTH + B_WIDTH>;
+    var su: logic<A_WIDTH + B_WIDTH>;
+    var ss: logic<A_WIDTH + B_WIDTH>;
+    inst dut_uu: mul_test_signed::<IMPL, false, false> #(
+        A_WIDTH: A_WIDTH,
+        B_WIDTH: B_WIDTH,
+    ) (
+        a    ,
+        b    ,
+        p: uu,
+    );
+    inst dut_us: mul_test_signed::<IMPL, false, true> #(
+        A_WIDTH: A_WIDTH,
+        B_WIDTH: B_WIDTH,
+    ) (
+        a    ,
+        b    ,
+        p: us,
+    );
+    inst dut_su: mul_test_signed::<IMPL, true, false> #(
+        A_WIDTH: A_WIDTH,
+        B_WIDTH: B_WIDTH,
+    ) (
+        a    ,
+        b    ,
+        p: su,
+    );
+    inst dut_ss: mul_test_signed::<IMPL, true, true> #(
+        A_WIDTH: A_WIDTH,
+        B_WIDTH: B_WIDTH,
+    ) (
+        a    ,
+        b    ,
+        p: ss,
+    );
+    assign products = {ss as 128, su as 128, us as 128, uu as 128};
+}
+
+#[test(test_mul_comb)]
+module test_mul_comb {
+    const SEED    : u64         = 42;
+    const CASES   : u32         = 15;
+    const A_WIDTHS: u32 [CASES] = '{1, 1, 7, 2, 3, 4, 5, 7, 8, 16, 16, 31, 32, 64, 5};
+    const B_WIDTHS: u32 [CASES] = '{1, 7, 1, 2, 5, 4, 3, 8, 16, 8, 16, 9, 13, 5, 64};
+    inst clock_gen: $tb::clock_gen;
+    var rng          : $tb::random::<u64>                ;
+    var x            : logic             <64>            ;
+    var y            : logic             <64>            ;
+    var inferred     : logic             <4, 128> [CASES];
+    var array_product: logic             <4, 128> [CASES];
+    var wallace      : logic             <4, 128> [CASES];
+    var dadda        : logic             <4, 128> [CASES];
+    for i in 0..CASES :width_case {
+        const A_WIDTH: u32 = A_WIDTHS[i];
+        const B_WIDTH: u32 = B_WIDTHS[i];
+        inst inferred_dut: mul_test_case::<mul_inferred> #(
+            A_WIDTH: A_WIDTH,
+            B_WIDTH: B_WIDTH,
+        ) (
+            x                    ,
+            y                    ,
+            products: inferred[i],
+        );
+        inst array_dut: mul_test_case::<mul_array> #(
+            A_WIDTH: A_WIDTH,
+            B_WIDTH: B_WIDTH,
+        ) (
+            x                         ,
+            y                         ,
+            products: array_product[i],
+        );
+        inst wallace_dut: mul_test_case::<mul_wallace> #(
+            A_WIDTH: A_WIDTH,
+            B_WIDTH: B_WIDTH,
+        ) (
+            x                   ,
+            y                   ,
+            products: wallace[i],
+        );
+        inst dadda_dut: mul_test_case::<mul_dadda> #(
+            A_WIDTH: A_WIDTH,
+            B_WIDTH: B_WIDTH,
+        ) (
+            x                 ,
+            y                 ,
+            products: dadda[i],
+        );
+    }
+
+    function check_result (
+        architecture: input string     ,
+        aw          : input u32        ,
+        bw          : input u32        ,
+        signs       : input u32        ,
+        a           : input logic <129>,
+        b           : input logic <129>,
+        expected    : input logic <128>,
+        actual      : input logic <128>,
+    ) {
+        $assert(
+            actual == expected,
+            "%s %dx%d signs=%d a=%h b=%h expected=%h actual=%h seed=%d",
+            architecture,
+            aw,
+            bw,
+            signs,
+            a,
+            b,
+            expected,
+            actual,
+            SEED,
+        );
+    }
+
+    function check (
+        input_a: input logic<64>,
+        input_b: input logic<64>,
+    ) {
+        x = input_a;
+        y = input_b;
+        clock_gen.next();
+        for i in 0..CASES {
+            let aw     : u32        = A_WIDTHS[i];
+            let bw     : u32        = B_WIDTHS[i];
+            let a_limit: logic<129> = 129'd1 << aw;
+            let b_limit: logic<129> = 129'd1 << bw;
+            let a_bits : logic<129> = (input_a as 129) & (a_limit - 129'd1);
+            let b_bits : logic<129> = (input_b as 129) & (b_limit - 129'd1);
+            let mask   : logic<129> = (129'd1 << (aw + bw)) - 129'd1;
+            for signs in 0..4 {
+                let a_value : signed logic<129> = if (signs & 2) != 0 && a_bits >= (a_limit >> 1) ?
+                    a_bits - a_limit
+                :
+                    a_bits
+                ;
+                let b_value : signed logic<129> = if (signs & 1) != 0 && b_bits >= (b_limit >> 1) ?
+                    b_bits - b_limit
+                :
+                    b_bits
+                ;
+                let product : signed logic<129> = a_value * b_value;
+                let expected: logic       <128> = (product & mask) as 128;
+                check_result("mul_inferred", aw, bw, signs, a_bits, b_bits, expected, inferred[i][signs]);
+                check_result("mul_array", aw, bw, signs, a_bits, b_bits, expected, array_product[i][signs]);
+                check_result("mul_wallace", aw, bw, signs, a_bits, b_bits, expected, wallace[i][signs]);
+                check_result("mul_dadda", aw, bw, signs, a_bits, b_bits, expected, dadda[i][signs]);
+            }
+        }
+    }
+
+    initial {
+        // Small operands are exhaustive, including the rectangular 3 × 5 and 5 × 3 cases.
+        for a in 0..32 {
+            for b in 0..32 {
+                check(a as 64, b as 64);
+            }
+        }
+        check('1, '1);
+        check('1, 0);
+        check(0, '1);
+        check(64'hAAAA_AAAA_AAAA_AAAA, 64'h5555_5555_5555_5555);
+        for i in 0..64 {
+            let sign_bit: logic<64> = 64'd1 << i;
+            check(sign_bit, sign_bit);
+            check(sign_bit - 64'd1, '1);
+            check('1, sign_bit - 64'd1);
+        }
+        rng.seed(SEED);
+        for _i in 0..128 {
+            let a: u64 = rng.get();
+            let b: u64 = rng.get();
+            check(a, b);
+        }
+        $finish();
+    }
+}

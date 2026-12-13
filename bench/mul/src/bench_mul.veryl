@@ -1,0 +1,61 @@
+import math::mul_comb;
+import math::mul_pipe;
+import math::mul_iter;
+
+module bench_mul_inferred_8 (
+    a: input  logic<8> ,
+    b: input  logic<8> ,
+    p: output logic<16>,
+) {
+    inst dut: mul_comb::<math::mul_inferred, 8, 8> ( a, b, p );
+}
+
+module bench_mul_array_8 (
+    a: input  logic<8> ,
+    b: input  logic<8> ,
+    p: output logic<16>,
+) {
+    inst dut: mul_comb::<math::mul_array, 8, 8> ( a, b, p );
+}
+
+module bench_mul_wallace_8 (
+    a: input  logic<8> ,
+    b: input  logic<8> ,
+    p: output logic<16>,
+) {
+    inst dut: mul_comb::<math::mul_wallace, 8, 8> ( a, b, p );
+}
+
+module bench_mul_dadda_8 (
+    a: input  logic<8> ,
+    b: input  logic<8> ,
+    p: output logic<16>,
+) {
+    inst dut: mul_comb::<math::mul_dadda, 8, 8> ( a, b, p );
+}
+
+module bench_mul_pipe_inferred_8 (
+    clk    : input  clock              ,
+    rst    : input  reset_sync_high    ,
+    i_valid: input  logic              ,
+    a      : input  logic          <8> ,
+    b      : input  logic          <8> ,
+    o_valid: output logic              ,
+    p      : output logic          <16>,
+) {
+    inst dut: mul_pipe::<math::mul_pipe_inferred, 8, 8> #( LATENCY: 2 ) ( clk, rst, i_valid, a, b, o_valid, p );
+}
+
+module bench_mul_iter_shift_add_8 (
+    clk    : input  clock              ,
+    rst    : input  reset_sync_high    ,
+    i_valid: input  logic              ,
+    i_ready: output logic              ,
+    a      : input  logic          <8> ,
+    b      : input  logic          <8> ,
+    o_valid: output logic              ,
+    o_ready: input  logic              ,
+    p      : output logic          <16>,
+) {
+    inst dut: mul_iter::<math::mul_iter_shift_add, 8, 8> ( clk, rst, i_valid, i_ready, a, b, o_valid, o_ready, p );
+}

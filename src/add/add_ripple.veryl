@@ -1,0 +1,32 @@
+/// Combinational unsigned adder with a carry chain from LSB to MSB.
+///
+/// `WIDTH` is at least one. `sum` and `cout` hold the low `WIDTH` bits
+/// and unsigned carry-out of `a + b + cin`, respectively.
+///
+/// ## Tradeoffs
+///
+/// Smallest area, lowest cell count, minimal wiring, and lowest switching power
+/// among the explicit structural adders. Carry propagation scales linearly with
+/// `WIDTH` (`O(WIDTH)` delay), making it slower than `add_brent_kung` and
+/// `add_kogge_stone` for wider operands unless mapped onto dedicated FPGA carry
+/// chains.
+pub module add_ripple for comb_adder #(
+    param WIDTH: u32 = 16,
+) (
+    a   : input  logic<WIDTH>,
+    b   : input  logic<WIDTH>,
+    cin : input  logic       ,
+    sum : output logic<WIDTH>,
+    cout: output logic       ,
+) {
+    var carry         : logic<WIDTH + 1>;
+    let propagate     : logic<WIDTH>     = a ^ b;
+    let generate_carry: logic<WIDTH>     = a & b;
+
+    assign carry[0] = cin;
+    for i in 0..WIDTH :bit_stage {
+        assign sum[i]       = propagate[i] ^ carry[i];
+        assign carry[i + 1] = generate_carry[i] | (propagate[i] & carry[i]);
+    }
+    assign cout = carry[WIDTH];
+}

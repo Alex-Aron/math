@@ -1,0 +1,49 @@
+/// Combinational unsigned adder with a Kogge–Stone parallel-prefix network.
+///
+/// `WIDTH` is at least one. `sum` and `cout` hold the low `WIDTH` bits
+/// and unsigned carry-out of `a + b + cin`, respectively.
+///
+/// ## Tradeoffs
+///
+/// Fastest explicit structural adder, achieving minimum logarithmic prefix depth
+/// (`$clog2(WIDTH)` levels for `WIDTH >= 2`) with low node fanout. This low
+/// delay comes at the cost of the highest area, prefix cell count
+/// (`O(WIDTH * log2(WIDTH))`), long-distance inter-stage wiring congestion, and
+/// power consumption compared with `add_ripple` and `add_brent_kung`.
+pub module add_kogge_stone for comb_adder #(
+    param WIDTH: u32 = 16,
+) (
+    a   : input  logic<WIDTH>,
+    b   : input  logic<WIDTH>,
+    cin : input  logic       ,
+    sum : output logic<WIDTH>,
+    cout: output logic       ,
+) {
+    const LEVELS         : u32                       = if WIDTH >= 2 ? $clog2(WIDTH) : 0;
+    let   bit_propagate  : logic<WIDTH>              = a ^ b;
+    var   group_propagate: logic<WIDTH> [LEVELS + 1];
+    var   group_generate : logic<WIDTH> [LEVELS + 1];
+
+    // Include cin in the bit-zero generate so complete prefixes yield carries directly.
+    assign group_propagate[0] = bit_propagate;
+    assign group_generate[0]  = (a & b) | (bit_propagate & (cin as WIDTH));
+
+    for level in 0..LEVELS :prefix_level {
+        const DISTANCE          : u32          = 1 << level;
+        let   previous_propagate: logic<WIDTH> = group_propagate[level];
+        let   previous_generate : logic<WIDTH> = group_generate[level];
+        for i in 0..WIDTH :column {
+            if i >= DISTANCE :combine {
+                assign group_propagate[level + 1][i] = previous_propagate[i] & previous_propagate[i - DISTANCE];
+                assign group_generate[level + 1][i]  = previous_generate[i]
+                    | (previous_propagate[i] & previous_generate[i - DISTANCE]);
+            } else {
+                assign group_propagate[level + 1][i] = previous_propagate[i];
+                assign group_generate[level + 1][i]  = previous_generate[i];
+            }
+        }
+    }
+
+    assign sum  = bit_propagate ^ ((group_generate[LEVELS] << 1) | (cin as WIDTH));
+    assign cout = group_generate[LEVELS][WIDTH - 1];
+}

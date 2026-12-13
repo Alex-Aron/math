@@ -1,0 +1,86 @@
+/// Registered inferred full-width integer multiplier with LATENCY >= 1.
+///
+/// The first stage computes the full product with independent operand signedness.
+/// Additional stages delay the product and valid bit together. Widths are
+/// positive. Capture is at n + LATENCY for an input sampled at n.
+/// Active-high synchronous reset flushes validity. Throughput is one per
+/// cycle without stalls, and p is meaningful only while o_valid is high.
+///
+/// ## Tradeoffs
+///
+/// Sustains one multiplication per cycle (initiation interval 1) at the cost of
+/// `LATENCY` register stages (`LATENCY * (A_WIDTH + B_WIDTH)` data flip-flops
+/// plus `LATENCY` valid flip-flops) and higher area and power than unpipelined
+/// combinational or iterative multipliers. Because all `LATENCY` registers
+/// follow the combinational multiplier, `LATENCY > 1` improves clock frequency
+/// only if downstream synthesis performs register retiming across the multiplier.
+///
+/// ## Timing example
+///
+/// With `LATENCY = 2`, the inputs sampled at rising edges 1, 2, and 4
+/// produce results for capture at edges 3, 4, and 6. The bubble at edge 3
+/// appears at edge 5. Each column shows the values sampled at that edge.
+///
+/// ```wavedrom
+/// {
+///   head: {tock: 0},
+///   signal: [
+///     {name: 'clk',       wave: 'P.......', phase: -0.5},
+///     {name: 'rst',       wave: '10......'},
+///     {name: 'i_valid',   wave: '01.010..'},
+///     {name: 'a',         wave: 'x34x5x..', data: ['3', '7', '6']},
+///     {name: 'b',         wave: 'x34x5x..', data: ['5', '2', '3']},
+///     {name: 'o_valid',   wave: 'x0.1.010'},
+///     {name: 'p',         wave: 'x..34x5x', data: ['15', '14', '18']}
+///   ]
+/// }
+/// ```
+pub module mul_pipe_inferred for pipe_multiplier #(
+    param A_WIDTH : u32   = 16   ,
+    param B_WIDTH : u32   = 16   ,
+    param A_SIGNED: bbool = false,
+    param B_SIGNED: bbool = false,
+    param LATENCY : u32   = 1    ,
+) (
+    clk    : input  clock                             ,
+    rst    : input  reset_sync_high                   ,
+    i_valid: input  logic                             ,
+    a      : input  logic          <A_WIDTH>          ,
+    b      : input  logic          <B_WIDTH>          ,
+    o_valid: output logic                             ,
+    p      : output logic          <A_WIDTH + B_WIDTH>,
+) {
+    const P_WIDTH: u32                      = A_WIDTH + B_WIDTH;
+    var   product: logic<P_WIDTH>          ;
+    var   valid  : logic<LATENCY>          ;
+    var   data   : logic<P_WIDTH> [LATENCY];
+
+    inst multiply: mul_inferred #(
+        A_WIDTH : A_WIDTH ,
+        B_WIDTH : B_WIDTH ,
+        A_SIGNED: A_SIGNED,
+        B_SIGNED: B_SIGNED,
+    ) (
+        a         ,
+        b         ,
+        p: product,
+    );
+
+    assign o_valid = valid[LATENCY - 1];
+    assign p       = data[LATENCY - 1];
+
+    always_ff (clk, rst) {
+        if_reset {
+            valid = '0;
+        } else {
+            valid = (valid << 1) | (i_valid as LATENCY);
+        }
+    }
+
+    always_ff (clk) {
+        data[0] = product;
+        for i in 1..LATENCY {
+            data[i] = data[i - 1];
+        }
+    }
+}

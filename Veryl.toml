@@ -1,0 +1,8 @@
+[project]
+name = "math"
+version = "0.1.0"
+description = "Parameterized arithmetic RTL with interchangeable hardware architectures."
+
+[build]
+sources = ["src"]
+target = {type = "directory", path = "target"}

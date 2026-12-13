@@ -1,0 +1,105 @@
+/// Radix-2 iterative full-width multiplier that processes one b bit per cycle.
+///
+/// Widths are positive and signed flags independently select two's-complement.
+/// An input accepted at edge n makes the result available after edge
+/// n + B_WIDTH, with earliest transfer at n + B_WIDTH + 1. The minimum
+/// initiation interval is B_WIDTH + 2. Output data and valid hold under
+/// backpressure. Active-high synchronous reset discards the transaction.
+///
+/// ## Tradeoffs
+///
+/// Trades multi-cycle latency (`B_WIDTH` compute cycles; minimum initiation
+/// interval `B_WIDTH + 2`) for a much shorter combinational critical path
+/// (one `A_WIDTH + B_WIDTH`-bit add/subtract per cycle) and `O(A_WIDTH + B_WIDTH)`
+/// datapath scaling instead of `O(A_WIDTH * B_WIDTH)` combinational multiplier
+/// arrays. For narrow operands (such as 8x8), flip-flop and control overhead can
+/// exceed a small combinational array, whereas wider operands gain substantial
+/// area savings; placing the narrower operand on `b` minimizes cycle count.
+///
+/// ## Timing example
+///
+/// With `B_WIDTH = 3`, the unit accepts `6 × 5` at rising edge 1 and
+/// processes one multiplier bit at each of edges 2 through 4. The result
+/// stalls at edges 5 and 6, transfers at edge 7, and the unit can accept
+/// another input at edge 8. Each column shows the values sampled at that edge.
+///
+/// ```wavedrom
+/// {
+///   head: {tock: 0},
+///   signal: [
+///     {name: 'clk',       wave: 'P........', phase: -0.5},
+///     {name: 'rst',       wave: '10.......'},
+///     {name: 'i_valid',   wave: '010......'},
+///     {name: 'i_ready',   wave: 'x10.....1'},
+///     {name: 'a',         wave: 'x3x......', data: ['6']},
+///     {name: 'b',         wave: 'x3x......', data: ['5']},
+///     {name: 'o_valid',   wave: 'x0...1..0'},
+///     {name: 'o_ready',   wave: '0......1.'},
+///     {name: 'p',         wave: 'x....3..x', data: ['30']}
+///   ]
+/// }
+/// ```
+pub module mul_iter_shift_add for iter_multiplier #(
+    param A_WIDTH : u32   = 16   ,
+    param B_WIDTH : u32   = 16   ,
+    param A_SIGNED: bbool = false,
+    param B_SIGNED: bbool = false,
+) (
+    clk    : input  clock                             ,
+    rst    : input  reset_sync_high                   ,
+    i_valid: input  logic                             ,
+    i_ready: output logic                             ,
+    a      : input  logic          <A_WIDTH>          ,
+    b      : input  logic          <B_WIDTH>          ,
+    o_valid: output logic                             ,
+    o_ready: input  logic                             ,
+    p      : output logic          <A_WIDTH + B_WIDTH>,
+) {
+    const P_WIDTH     : u32                = A_WIDTH + B_WIDTH;
+    const COUNT_WIDTH : u32                = if B_WIDTH >= 2 ? $clog2(B_WIDTH) : 1;
+    var   count       : logic<COUNT_WIDTH>;
+    var   busy        : logic             ;
+    var   result_valid: logic             ;
+    var   multiplicand: logic<P_WIDTH>    ;
+    var   multiplier  : logic<B_WIDTH>    ;
+    var   accumulator : logic<P_WIDTH>    ;
+
+    let last  : logic          = count == ((B_WIDTH - 1) as COUNT_WIDTH);
+    let a_sign: logic          = if A_SIGNED ? a[msb] : 0;
+    let addend: logic<P_WIDTH> = if multiplier[0] ? multiplicand : '0;
+    assign i_ready = !busy && !result_valid;
+    assign o_valid = result_valid;
+    assign p       = accumulator;
+
+    always_ff (clk, rst) {
+        if_reset {
+            count        = '0;
+            busy         = 0;
+            result_valid = 0;
+            multiplicand = '0;
+            multiplier   = '0;
+            accumulator  = '0;
+        } else if busy {
+            // The last multiplier bit has negative weight for signed b.
+            accumulator  = if B_SIGNED && last ? accumulator - addend : accumulator + addend;
+            multiplicand = multiplicand << 1;
+            multiplier   = multiplier >> 1;
+            if last {
+                busy         = 0;
+                result_valid = 1;
+            } else {
+                count = count + 1;
+            }
+        } else if result_valid {
+            if o_ready {
+                result_valid = 0;
+            }
+        } else if i_valid {
+            count        = '0;
+            busy         = 1;
+            multiplicand = {a_sign repeat B_WIDTH, a};
+            multiplier   = b;
+            accumulator  = '0;
+        }
+    }
+}

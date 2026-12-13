@@ -1,0 +1,31 @@
+/// Combinational full-width multiplier inferred from the native multiplication operator.
+///
+/// Operand widths are at least one. Signed flags select two's-complement
+/// operands. The full A_WIDTH + B_WIDTH bit product has signed interpretation
+/// when either operand is signed.
+///
+/// ## Tradeoffs
+///
+/// Relies on the downstream synthesis tool to choose the partial-product and
+/// reduction topology or infer FPGA DSP blocks. Serves as the combinational PPA
+/// baseline; in gate-level ASIC estimators without custom multiplier synthesis,
+/// it can take more area or delay than an explicit reduction tree such as
+/// `mul_wallace` or `mul_dadda`.
+pub module mul_inferred for comb_multiplier #(
+    param A_WIDTH : u32   = 16   ,
+    param B_WIDTH : u32   = 16   ,
+    param A_SIGNED: bbool = false,
+    param B_SIGNED: bbool = false,
+) (
+    a: input  logic<A_WIDTH>          ,
+    b: input  logic<B_WIDTH>          ,
+    p: output logic<A_WIDTH + B_WIDTH>,
+) {
+    const P_WIDTH: u32   = A_WIDTH + B_WIDTH;
+    let   a_sign : logic = if A_SIGNED ? a[msb] : 0;
+    let   b_sign : logic = if B_SIGNED ? b[msb] : 0;
+
+    let a_extended: signed logic<P_WIDTH> = {a_sign repeat B_WIDTH, a};
+    let b_extended: signed logic<P_WIDTH> = {b_sign repeat A_WIDTH, b};
+    assign p = a_extended * b_extended;
+}

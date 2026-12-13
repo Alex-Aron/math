@@ -1,0 +1,28 @@
+/// Combinational unsigned adder using the native addition operator.
+///
+/// `WIDTH` is at least one. `sum` and `cout` hold the low `WIDTH` bits
+/// and unsigned carry-out of `a + b + cin`, respectively.
+///
+/// ## Tradeoffs
+///
+/// Delegates adder topology to the downstream synthesis tool, which typically
+/// maps to fast dedicated carry chains on FPGAs or a timing-driven prefix
+/// structure in ASIC flows. Serves as the PPA baseline; compared with explicit
+/// structural adders, area and critical-path delay depend on the target library
+/// and synthesis constraints, and the low-bit `+ 1` padding relies on constant
+/// propagation to trim bit 0.
+pub module add_inferred for comb_adder #(
+    param WIDTH: u32 = 16,
+) (
+    a   : input  logic<WIDTH>,
+    b   : input  logic<WIDTH>,
+    cin : input  logic       ,
+    sum : output logic<WIDTH>,
+    cout: output logic       ,
+) {
+    // The extra low bits add cin + 1, which carries into a + b exactly when cin is set.
+    let result: logic<WIDTH + 2> = {1'b0, a, cin} + {1'b0, b, 1'b1};
+
+    assign sum  = result[WIDTH:1];
+    assign cout = result[WIDTH + 1];
+}

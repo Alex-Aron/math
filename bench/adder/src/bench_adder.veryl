@@ -1,0 +1,59 @@
+module adder::<ADD: math::comb_adder, WIDTH: u32> (
+    a   : input  logic<WIDTH>,
+    b   : input  logic<WIDTH>,
+    cin : input  logic       ,
+    sum : output logic<WIDTH>,
+    cout: output logic       ,
+) {
+    inst impl: ADD #( WIDTH: WIDTH ) ( a, b, cin, sum, cout );
+}
+
+module bench_add_inferred_16 (
+    a   : input  logic<16>,
+    b   : input  logic<16>,
+    cin : input  logic    ,
+    sum : output logic<16>,
+    cout: output logic    ,
+) {
+    inst dut: adder::<math::add_inferred, 16> ( a, b, cin, sum, cout );
+}
+
+module bench_add_ripple_16 (
+    a   : input  logic<16>,
+    b   : input  logic<16>,
+    cin : input  logic    ,
+    sum : output logic<16>,
+    cout: output logic    ,
+) {
+    inst dut: adder::<math::add_ripple, 16> ( a, b, cin, sum, cout );
+}
+
+module bench_add_brent_kung_16 (
+    a   : input  logic<16>,
+    b   : input  logic<16>,
+    cin : input  logic    ,
+    sum : output logic<16>,
+    cout: output logic    ,
+) {
+    inst dut: adder::<math::add_brent_kung, 16> ( a, b, cin, sum, cout );
+}
+
+module bench_add_kogge_stone_16 (
+    a   : input  logic<16>,
+    b   : input  logic<16>,
+    cin : input  logic    ,
+    sum : output logic<16>,
+    cout: output logic    ,
+) {
+    inst dut: adder::<math::add_kogge_stone, 16> ( a, b, cin, sum, cout );
+}
+
+module bench_compressor_3_2 (
+    a    : input  logic,
+    b    : input  logic,
+    c    : input  logic,
+    sum  : output logic,
+    carry: output logic,
+) {
+    inst dut: math::compressor_3_2 ( a, b, c, sum, carry );
+}

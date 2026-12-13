@@ -1,0 +1,23 @@
+/// Ready/valid full-width integer multiplier with implementation-defined latency.
+///
+/// Transfers occur at sampling edges with ready and valid both high and reset
+/// inactive. Each accepted input yields one output in order. The implementation
+/// holds p and o_valid stable while o_ready is low. Active-high synchronous
+/// reset discards work and pending outputs. Operand widths and signed flags
+/// follow comb_multiplier.
+pub proto module iter_multiplier #(
+    param A_WIDTH : u32   = 16   ,
+    param B_WIDTH : u32   = 16   ,
+    param A_SIGNED: bbool = false,
+    param B_SIGNED: bbool = false,
+) (
+    clk    : input  clock                             ,
+    rst    : input  reset_sync_high                   ,
+    i_valid: input  logic                             ,
+    i_ready: output logic                             ,
+    a      : input  logic          <A_WIDTH>          ,
+    b      : input  logic          <B_WIDTH>          ,
+    o_valid: output logic                             ,
+    o_ready: input  logic                             ,
+    p      : output logic          <A_WIDTH + B_WIDTH>,
+);

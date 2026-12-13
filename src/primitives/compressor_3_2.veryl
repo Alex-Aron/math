@@ -1,0 +1,23 @@
+/// Combinational 3:2 compressor for three equal-weight unsigned bits.
+///
+/// `sum` has the input weight and `carry` has twice that weight, so
+/// `sum + 2 * carry = a + b + c` with no overflow.
+///
+/// ## Tradeoffs
+///
+/// Compresses three equal-weight bits in constant `O(1)` combinational delay
+/// without horizontal carry propagation, allowing multi-operand adders and
+/// multipliers to defer carry-propagate addition to a single final stage. Uses
+/// inline gate equations (two XORs and two-level carry logic) for minimal
+/// per-bit area and zero submodule overhead.
+pub module compressor_3_2 (
+    a    : input  logic,
+    b    : input  logic,
+    c    : input  logic,
+    sum  : output logic,
+    carry: output logic,
+) {
+    let propagate: logic = a ^ b;
+    assign sum   = propagate ^ c;
+    assign carry = (a & b) | (propagate & c);
+}

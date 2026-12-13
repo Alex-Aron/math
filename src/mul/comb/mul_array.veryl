@@ -1,0 +1,58 @@
+/// Combinational radix-2 multiplier with a carry-save array.
+///
+/// Positive operand widths and independent signed flags produce a full
+/// A_WIDTH + B_WIDTH bit product, signed when either operand is signed.
+///
+/// ## Tradeoffs
+///
+/// Regular, nearest-neighbor carry-save array that typically achieves the
+/// smallest area, lowest cell count, and simplest wiring among the explicit
+/// combinational multipliers. Because partial-product rows accumulate linearly
+/// through `O(B_WIDTH)` carry-save stages, critical-path delay grows linearly
+/// with `B_WIDTH`, making it slower than `mul_wallace` and `mul_dadda` for wide
+/// operands. Placing the narrower operand on `b` reduces array depth.
+pub module mul_array for comb_multiplier #(
+    param A_WIDTH : u32   = 16   ,
+    param B_WIDTH : u32   = 16   ,
+    param A_SIGNED: bbool = false,
+    param B_SIGNED: bbool = false,
+) (
+    a: input  logic<A_WIDTH>          ,
+    b: input  logic<B_WIDTH>          ,
+    p: output logic<A_WIDTH + B_WIDTH>,
+) {
+    const P_WIDTH     : u32                      = A_WIDTH + B_WIDTH;
+    const PARTIAL_ROWS: u32                      = B_WIDTH + (if A_SIGNED || B_SIGNED ? 1 : 0);
+    var   partials    : logic<A_WIDTH> [B_WIDTH];
+    var   correction  : logic<P_WIDTH>          ;
+    inst digits: mul_radix2 #(
+        A_WIDTH : A_WIDTH ,
+        B_WIDTH : B_WIDTH ,
+        A_SIGNED: A_SIGNED,
+        B_SIGNED: B_SIGNED,
+    ) (
+        a           ,
+        b           ,
+        partials    ,
+        correction  ,
+    );
+    var row_sum  : logic<P_WIDTH> [PARTIAL_ROWS + 1];
+    var row_carry: logic<P_WIDTH> [PARTIAL_ROWS + 1];
+
+    assign row_sum[0]   = '0;
+    assign row_carry[0] = '0;
+    for i in 0..PARTIAL_ROWS :array_row {
+        var partial: logic<P_WIDTH>;
+        if i <: B_WIDTH :operand_row {
+            assign partial = (partials[i] as P_WIDTH) << i;
+        } else {
+            assign partial = correction;
+        }
+        let prev_sum  : logic<P_WIDTH> = row_sum[i];
+        let prev_carry: logic<P_WIDTH> = row_carry[i];
+        let propagate : logic<P_WIDTH> = prev_sum ^ prev_carry;
+        assign row_sum[i + 1]   = propagate ^ partial;
+        assign row_carry[i + 1] = ((prev_sum & prev_carry) | (propagate & partial)) << 1;
+    }
+    assign p = row_sum[PARTIAL_ROWS] + row_carry[PARTIAL_ROWS];
+}

@@ -1,0 +1,14 @@
+/// Select a combinational multiplier implementation at elaboration.
+///
+/// Operands have positive widths and independent two's-complement flags.
+/// The full A_WIDTH + B_WIDTH bit product is signed when either flag is set.
+pub module mul_comb::<IMPL: comb_multiplier, A_WIDTH: u32 = 16, B_WIDTH: u32 = 16> #(
+    param A_SIGNED: bbool = false,
+    param B_SIGNED: bbool = false,
+) (
+    a: input  logic<A_WIDTH>          ,
+    b: input  logic<B_WIDTH>          ,
+    p: output logic<A_WIDTH + B_WIDTH>,
+) {
+    inst impl: IMPL #( A_WIDTH: A_WIDTH, B_WIDTH: B_WIDTH, A_SIGNED: A_SIGNED, B_SIGNED: B_SIGNED ) ( a, b, p );
+}

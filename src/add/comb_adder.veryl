@@ -1,0 +1,14 @@
+/// Combinational unsigned adder with carry-in and carry-out.
+///
+/// `WIDTH` is at least one. For the unsigned result `a + b + cin`, `sum`
+/// holds the low `WIDTH` bits and `cout` holds bit `WIDTH`.
+/// Signed overflow is outside this interface.
+pub proto module comb_adder #(
+    param WIDTH: u32 = 16,
+) (
+    a   : input  logic<WIDTH>,
+    b   : input  logic<WIDTH>,
+    cin : input  logic       ,
+    sum : output logic<WIDTH>,
+    cout: output logic       ,
+);

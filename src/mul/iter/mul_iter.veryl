@@ -1,0 +1,37 @@
+/// Select a handshaked multiplier implementation at elaboration.
+///
+/// Positive operand widths and independent signed flags produce a full-width
+/// product. Ready/valid transfers occur on a sampling edge while reset is
+/// inactive. The implementation holds a stalled result until it is consumed.
+/// Active-high synchronous reset discards pending work.
+pub module mul_iter::<IMPL: iter_multiplier, A_WIDTH: u32 = 16, B_WIDTH: u32 = 16> #(
+    param A_SIGNED: bbool = false,
+    param B_SIGNED: bbool = false,
+) (
+    clk    : input  clock                             ,
+    rst    : input  reset_sync_high                   ,
+    i_valid: input  logic                             ,
+    i_ready: output logic                             ,
+    a      : input  logic          <A_WIDTH>          ,
+    b      : input  logic          <B_WIDTH>          ,
+    o_valid: output logic                             ,
+    o_ready: input  logic                             ,
+    p      : output logic          <A_WIDTH + B_WIDTH>,
+) {
+    inst impl: IMPL #(
+        A_WIDTH : A_WIDTH ,
+        B_WIDTH : B_WIDTH ,
+        A_SIGNED: A_SIGNED,
+        B_SIGNED: B_SIGNED,
+    ) (
+        clk      ,
+        rst      ,
+        i_valid  ,
+        i_ready  ,
+        a        ,
+        b        ,
+        o_valid  ,
+        o_ready  ,
+        p        ,
+    );
+}

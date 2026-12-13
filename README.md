@@ -1,0 +1,96 @@
+# math
+
+`math` is a Veryl arithmetic RTL library for comparing hardware architectures with a common arithmetic contract.
+
+## Combinational adders
+
+[`comb_adder`](src/add/comb_adder.veryl) defines the shared interface. `WIDTH` defaults to 16 and must be at least 1. `a` and `b` are unsigned `WIDTH`-bit operands and `cin` is a one-bit carry-in. The `WIDTH`-bit `sum` and one-bit `cout` together represent the full unsigned result `a + b + cin`. `cout` is the high bit of that result. Both implementations are combinational and expose no signed overflow flag.
+
+| Module | Architecture |
+| --- | --- |
+| [`math::add_inferred`](src/add/add_inferred.veryl) | Native addition operator with explicit width and carry-in handling |
+| [`math::add_ripple`](src/add/add_ripple.veryl) | One structural carry stage per bit, connected from LSB to MSB |
+| [`math::add_brent_kung`](src/add/add_brent_kung.veryl) | Sparse parallel-prefix network with an upsweep and downsweep |
+| [`math::add_kogge_stone`](src/add/add_kogge_stone.veryl) | Parallel-prefix network with doubling carry distance at each stage |
+
+A consumer can instantiate an implementation directly.
+
+```veryl
+inst add: math::add_ripple #(WIDTH: 8) (a, b, cin, sum, cout);
+```
+
+Reusable consumers can take the implementation as a generic argument bounded by `math::comb_adder`. The [benchmark project](bench/adder/src/bench_adder.veryl) uses this pattern for all four implementations, for example `adder::<math::add_brent_kung, 16>`. A new architecture can implement the prototype and plug into the same consumer. An enum paired with a generate `if` also selects at elaboration, and its defining module owns the list of supported implementations.
+
+## Primitives
+
+[`math::compressor_3_2`](src/primitives/compressor_3_2.veryl) is a combinational one-bit full adder. It takes three equal-weight input bits `a`, `b`, and `c`. The output `sum` stays in that column and `carry` goes in the next column, so `sum + 2 * carry = a + b + c`.
+
+## Integer multipliers
+
+All multiplier entry points take an implementation and independent positive operand widths. Widths default to 16. The named `A_SIGNED` and `B_SIGNED` parameters default to `false` and independently select two’s-complement interpretation. The exact product `p` has `A_WIDTH + B_WIDTH` bits and is interpreted as signed when either operand is signed.
+
+| Entry point | Implementations | Timing |
+| --- | --- | --- |
+| [`math::mul_comb`](src/mul/comb/mul_comb.veryl) | `mul_inferred`, `mul_array`, `mul_wallace`, `mul_dadda` | Combinational |
+| [`math::mul_pipe`](src/mul/pipe/mul_pipe.veryl) | `mul_pipe_inferred` | Fixed latency, one input per cycle |
+| [`math::mul_iter`](src/mul/iter/mul_iter.veryl) | `mul_iter_shift_add` | Ready/valid, one transaction in flight |
+
+Import the wrapper to use its short name. This instance multiplies a signed 16-bit operand by an unsigned 8-bit operand and produces a signed 24-bit product.
+
+```veryl
+import math::mul_comb;
+
+module mixed_product (
+    a: input logic<16>,
+    b: input logic<8>,
+    p: output logic<24>,
+) {
+    inst product: mul_comb::<math::mul_dadda, 16, 8> #(A_SIGNED: true) (a, b, p);
+}
+```
+
+The array reduces radix-2 partial products in a carry-save chain. Wallace compresses available triples of rows in parallel. Dadda reduces individual columns to predetermined height targets. The three structural combinational architectures share the signed partial-product generator. [Wallace and Dadda reduction](https://www.ece.ucdavis.edu/~vojin/CLASSES/EEC280/Fall99/Arith-Chapter-v6.PDF)
+
+`mul_pipe` has `i_valid` and `o_valid` and accepts one input per cycle. For input sampled at edge `n`, a downstream register can capture its product at `n + LATENCY`. `LATENCY` defaults to 1. The first stage computes the inferred product and any additional stages delay data and validity together.
+
+`mul_iter` transfers input when `i_valid` and `i_ready` are high at a sampling edge, and transfers output when `o_valid` and `o_ready` are high. Its shift-and-add implementation consumes `B_WIDTH` compute cycles after acceptance. The earliest output transfer is `B_WIDTH + 1` cycles after the input transfer, and the minimum initiation interval is `B_WIDTH + 2`. Data and `o_valid` hold while stalled. Both sequential interfaces use active-high synchronous reset to flush transactions.
+
+Run `veryl doc` to render the WaveDrom timing examples on the `mul_pipe_inferred` and `mul_iter_shift_add` API pages. The [pipeline example](src/mul/pipe/mul_pipe_inferred.veryl) shows back-to-back inputs and a bubble. The [iterative example](src/mul/iter/mul_iter_shift_add.veryl) shows computation, stalls, and output transfer.
+
+## Verification and synthesis
+
+Run `veryl check`, `veryl test --seed 42`, `veryl build`, and `veryl doc` from the project root. The [adder test](examples/test_add.veryl) uses a shared generic harness and a widened reference. It exhausts all operand pairs and carry inputs for widths 1 through 4 and runs directed and seeded vectors across 15 widths up to 64. The [compressor test](examples/test_compressor_3_2.veryl) covers all eight input patterns.
+
+The benchmark tops bind identical 16-bit interfaces with all inputs and outputs exposed. Run them from the project root with Veryl 0.23.0.
+
+```sh
+cd bench/adder
+mkdir -p target/smoke
+for arch in inferred ripple brent_kung kogge_stone; do
+    veryl synth --quiet --top "bench_add_${arch}_16" --format json > "target/smoke/${arch}.json"
+done
+veryl synth --quiet --top bench_compressor_3_2 --format json > target/smoke/compressor_3_2.json
+```
+
+The reports include estimated area, critical-path delay, and power. The default runs use the Sky130 model, 100 MHz for the power estimate, and 0.10 switching activity.
+
+The ripple baseline uses inline full-adder equations. A trial that instantiated `compressor_3_2` at each ripple stage passed simulation and Yosys equivalence, but Veryl 0.23.0 reported only two cells for that 16-bit design. The standalone compressor has its own synthesis top.
+
+The [multiplier tests](examples/test_mul_comb.veryl) check all four signedness combinations against widened multiplication across 15 width pairs, including exhaustive small cases. The [sequential tests](examples/test_mul_seq.veryl) verify pipeline delays and bubbles, iterative transfer timing and stalls, and reset during pending work.
+
+The [multiplier benchmark project](bench/mul/src/bench_mul.veryl) exercises all three public wrapper imports. From that project's directory, these runs produce comparable unsigned 8 × 8 combinational estimates and separate reports for the sequential implementations.
+
+```sh
+mkdir -p target/smoke
+for impl in inferred array wallace dadda pipe_inferred iter_shift_add; do
+    veryl synth --quiet --top "bench_mul_${impl}_8" --format json > "target/smoke/${impl}.json"
+done
+```
+
+## Publishing
+
+The package manifest is the root `Veryl.toml`. Production RTL lives under `src/` and intentional public symbols use `pub` and `///` documentation comments. Veryl discovers the native tests in root `examples/`. Each benchmark is a separate project with a local path dependency on `math`. [Directory layout](https://doc.veryl-lang.org/book/06_development_environment/04_directory_layout.html) · [Visibility](https://doc.veryl-lang.org/book/05_language_reference/11_visibility.html)
+
+1. Set `[project].repository` to the public Git URL. Add the chosen license as an SPDX expression in `[project].license` and include its license text in the repository. [Project metadata](https://doc.veryl-lang.org/book/06_development_environment/01_project_configuration.html)
+2. Commit the release source and run `veryl publish` from the library root. It records the manifest version and Git revision in `Veryl.pub`. Commit that file and push the release and metadata to the repository’s default branch. [Publish workflow](https://doc.veryl-lang.org/book/06_development_environment/03_publish_project.html)
+3. Opt in to the registry with `veryl register` if registration was skipped during publish. The registry indexes the repository and generates API documentation. Consumers depend on the Git repository using `math = { git = "<repository URL>", version = "0.1.0" }`. [Registry workflow](https://github.com/veryl-lang/registry) · [Dependency syntax](https://doc.veryl-lang.org/book/06_development_environment/02_dependencies.html)

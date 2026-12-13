@@ -1,0 +1,99 @@
+/// Combinational radix-2 multiplier with a Wallace carry-save tree.
+///
+/// Positive operand widths and independent signed flags produce a full
+/// A_WIDTH + B_WIDTH bit product, signed when either operand is signed.
+///
+/// ## Tradeoffs
+///
+/// Compresses triples of partial-product rows in parallel, reducing tree depth
+/// from linear `O(B_WIDTH)` to logarithmic `O(log(B_WIDTH))`. Substantially
+/// faster than `mul_array` as operand widths grow, at the cost of larger area,
+/// higher power, and longer inter-stage wiring. Achieves similar critical-path
+/// delay to `mul_dadda`, with row-level compression that produces a slightly
+/// narrower final carry-propagate addition on sparse edge columns while overall
+/// cell count depends on synthesis constant folding.
+pub module mul_wallace for comb_multiplier #(
+    param A_WIDTH : u32   = 16   ,
+    param B_WIDTH : u32   = 16   ,
+    param A_SIGNED: bbool = false,
+    param B_SIGNED: bbool = false,
+) (
+    a: input  logic<A_WIDTH>          ,
+    b: input  logic<B_WIDTH>          ,
+    p: output logic<A_WIDTH + B_WIDTH>,
+) {
+    const P_WIDTH     : u32                      = A_WIDTH + B_WIDTH;
+    const PARTIAL_ROWS: u32                      = B_WIDTH + (if A_SIGNED || B_SIGNED ? 1 : 0);
+    var   partials    : logic<A_WIDTH> [B_WIDTH];
+    var   correction  : logic<P_WIDTH>          ;
+    inst digits: mul_radix2 #(
+        A_WIDTH : A_WIDTH ,
+        B_WIDTH : B_WIDTH ,
+        A_SIGNED: A_SIGNED,
+        B_SIGNED: B_SIGNED,
+    ) (
+        a           ,
+        b           ,
+        partials    ,
+        correction  ,
+    );
+    const ROWS: u32 = if PARTIAL_ROWS >= 2 ? PARTIAL_ROWS : 2;
+
+    function rows_after (
+        rounds: input u32,
+    ) -> u32 {
+        var count: u32;
+        count = ROWS;
+        for _round in 0..rounds {
+            count = count - count / 3;
+        }
+        return count;
+    }
+
+    function reduction_rounds () -> u32 {
+        var count: u32;
+        count = ROWS;
+        for round in 0..ROWS {
+            if count <= 2 {
+                return round;
+            }
+            count = count - count / 3;
+        }
+        return ROWS;
+    }
+
+    const STAGES: u32                               = reduction_rounds();
+    var   rows  : logic<P_WIDTH> [STAGES + 1, ROWS];
+    for i in 0..ROWS :partial_row {
+        if i <: B_WIDTH :operand_row {
+            assign rows[0][i] = (partials[i] as P_WIDTH) << i;
+        } else if i <: PARTIAL_ROWS {
+            assign rows[0][i] = correction;
+        } else {
+            assign rows[0][i] = '0;
+        }
+    }
+
+    // Each stage compresses every available triple of rows in parallel.
+    for stage in 0..STAGES :reduce {
+        const COUNT : u32 = rows_after(stage);
+        const GROUPS: u32 = COUNT / 3;
+        for i in 0..GROUPS :compress {
+            let x        : logic<P_WIDTH> = rows[stage][3 * i];
+            let y        : logic<P_WIDTH> = rows[stage][3 * i + 1];
+            let z        : logic<P_WIDTH> = rows[stage][3 * i + 2];
+            let propagate: logic<P_WIDTH> = x ^ y;
+            assign rows[stage + 1][2 * i]     = propagate ^ z;
+            assign rows[stage + 1][2 * i + 1] = ((x & y) | (propagate & z)) << 1;
+        }
+        for i in 2 * GROUPS..ROWS :remaining {
+            if i + GROUPS <: COUNT :pass_through {
+                let previous: logic<P_WIDTH> = rows[stage][i + GROUPS];
+                assign rows[stage + 1][i] = previous;
+            } else {
+                assign rows[stage + 1][i] = '0;
+            }
+        }
+    }
+    assign p = rows[STAGES][0] + rows[STAGES][1];
+}

@@ -1,0 +1,178 @@
+/// Combinational radix-2 multiplier with a Dadda column reduction tree.
+///
+/// Positive operand widths and independent signed flags produce a full
+/// A_WIDTH + B_WIDTH bit product, signed when either operand is signed.
+///
+/// ## Tradeoffs
+///
+/// Reduces each bit column only as needed to meet the Dadda height schedule
+/// (`2, 3, 4, 6, 9, ...`), achieving logarithmic `O(log(MIN_WIDTH))` tree
+/// depth and low critical-path delay comparable to `mul_wallace`. Faster than
+/// `mul_array` for wider operands, at the cost of larger area, higher power,
+/// and irregular column wiring compared with `mul_array`, plus a wider final
+/// carry-propagate addition across more columns than `mul_wallace`.
+pub module mul_dadda for comb_multiplier #(
+    param A_WIDTH : u32   = 16   ,
+    param B_WIDTH : u32   = 16   ,
+    param A_SIGNED: bbool = false,
+    param B_SIGNED: bbool = false,
+) (
+    a: input  logic<A_WIDTH>          ,
+    b: input  logic<B_WIDTH>          ,
+    p: output logic<A_WIDTH + B_WIDTH>,
+) {
+    const P_WIDTH  : u32 = A_WIDTH + B_WIDTH;
+    const MIN_WIDTH: u32 = if A_WIDTH <= B_WIDTH ? A_WIDTH : B_WIDTH;
+    const CAPACITY : u32 = MIN_WIDTH + 1;
+
+    function first_a (
+        column: input u32,
+    ) -> u32 {
+        return if column >= B_WIDTH ? column - B_WIDTH + 1 : 0;
+    }
+
+    function operand_bits (
+        column: input u32,
+    ) -> u32 {
+        let end_a: u32 = if column <: A_WIDTH ? column + 1 : A_WIDTH;
+        return end_a - first_a(column);
+    }
+
+    function has_correction (
+        column: input u32,
+    ) -> bbool {
+        return mul_radix2_weights::correction_bit(column, A_WIDTH, B_WIDTH, A_SIGNED, B_SIGNED);
+    }
+
+    function reduction_rounds () -> u32 {
+        var max_height: u32;
+        max_height = 0;
+        for column in 0..P_WIDTH {
+            let height: u32 = operand_bits(column) + (has_correction(column) as u32);
+            if height >: max_height {
+                max_height = height;
+            }
+        }
+        var target: u32;
+        target = 2;
+        for rounds in 0..CAPACITY {
+            if target >= max_height {
+                return rounds;
+            }
+            target = target + target / 2;
+        }
+        return CAPACITY;
+    }
+
+    const STAGES     : u32                             = reduction_rounds();
+    const HEIGHT     : u32                             = 0;
+    const CARRIES    : u32                             = 1;
+    type column_plan = bit<STAGES + 1, P_WIDTH, 2, 32>;
+
+    // This table is constant. Each entry records the live bits and the carry
+    // bits sent to the next column by the reduction that produced that entry.
+    function plan_columns () -> column_plan {
+        var plan: column_plan;
+        plan = '0;
+        for column in 0..P_WIDTH {
+            plan[0][column][HEIGHT] = operand_bits(column) + (has_correction(column) as u32);
+        }
+        for stage in 0..STAGES {
+            var target: u32;
+            target = 2;
+            for _level in 0..(STAGES - stage - 1) {
+                target = target + target / 2;
+            }
+            var incoming: u32;
+            incoming = 0;
+            for column in 0..P_WIDTH {
+                let combined: u32 = (plan[stage][column][HEIGHT] as u32) + incoming;
+                let excess  : u32 = if combined >: target ? combined - target : 0;
+                // A full adder removes two bits from this column and a half
+                // adder removes one. Each sends one carry to the next column.
+                incoming                         = (excess + 1) / 2;
+                plan[stage + 1][column][HEIGHT]  = combined - excess;
+                plan[stage + 1][column][CARRIES] = incoming;
+            }
+        }
+        return plan;
+    }
+
+    const PLAN    : column_plan                    = plan_columns();
+    var   partials: logic      <A_WIDTH> [B_WIDTH];
+    inst digits: mul_radix2 #(
+        A_WIDTH : A_WIDTH ,
+        B_WIDTH : B_WIDTH ,
+        A_SIGNED: A_SIGNED,
+        B_SIGNED: B_SIGNED,
+    ) (
+        a            ,
+        b            ,
+        partials     ,
+        correction: _,
+    );
+
+    var bits: logic<CAPACITY> [STAGES + 1, P_WIDTH];
+    for column in 0..P_WIDTH :initial_column {
+        const FIRST: u32 = first_a(column);
+        const COUNT: u32 = operand_bits(column);
+        for slot in 0..CAPACITY :digit_slot {
+            if slot <: COUNT :operand_digit {
+                assign bits[0][column][slot] = partials[column - (FIRST + slot)][FIRST + slot];
+            } else if slot == COUNT && has_correction(column) {
+                assign bits[0][column][slot] = 1;
+            } else {
+                assign bits[0][column][slot] = 0;
+            }
+        }
+    }
+
+    for stage in 0..STAGES :reduce {
+        for column in 0..P_WIDTH :weight {
+            const PREVIOUS_COLUMN: u32             = if column == 0 ? 0 : column - 1;
+            const INCOMING       : u32             = if column == 0 ? 0 : PLAN[stage + 1][PREVIOUS_COLUMN][CARRIES];
+            const BEFORE         : u32             = PLAN[stage][column][HEIGHT];
+            const AFTER          : u32             = PLAN[stage + 1][column][HEIGHT];
+            const EXCESS         : u32             = BEFORE + INCOMING - AFTER;
+            const FULL           : u32             = EXCESS / 2;
+            const HALF           : u32             = EXCESS % 2;
+            const CONSUMED       : u32             = 3 * FULL + 2 * HALF;
+            let   previous       : logic<CAPACITY> = bits[stage][column];
+
+            // Carry outputs from the previous column occupy the first slots.
+            // Compress only digits that were present at the start of the stage.
+            for slot in 0..FULL :compress {
+                let x        : logic = previous[3 * slot];
+                let y        : logic = previous[3 * slot + 1];
+                let z        : logic = previous[3 * slot + 2];
+                let propagate: logic = x ^ y;
+                assign bits[stage + 1][column][INCOMING + slot] = propagate ^ z;
+                if column + 1 <: P_WIDTH :carry_column {
+                    assign bits[stage + 1][column + 1][slot] = (x & y) | (propagate & z);
+                }
+            }
+            if HALF == 1 :half_adder {
+                let x: logic = previous[3 * FULL];
+                let y: logic = previous[3 * FULL + 1];
+                assign bits[stage + 1][column][INCOMING + FULL] = x ^ y;
+                if column + 1 <: P_WIDTH :carry_column {
+                    assign bits[stage + 1][column + 1][FULL] = x & y;
+                }
+            }
+            for slot in 0..(BEFORE - CONSUMED) :pass_through {
+                assign bits[stage + 1][column][INCOMING + FULL + HALF + slot] = previous[CONSUMED + slot];
+            }
+            for slot in AFTER..CAPACITY :empty {
+                assign bits[stage + 1][column][slot] = 0;
+            }
+        }
+    }
+
+    var row_a: logic<P_WIDTH>;
+    var row_b: logic<P_WIDTH>;
+    for column in 0..P_WIDTH :final_rows {
+        assign row_a[column] = bits[STAGES][column][0];
+        assign row_b[column] = bits[STAGES][column][1];
+    }
+    assign p = row_a + row_b;
+}

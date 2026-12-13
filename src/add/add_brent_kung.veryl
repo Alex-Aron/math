@@ -1,0 +1,69 @@
+/// Combinational unsigned adder with a Brent–Kung parallel-prefix network.
+///
+/// `WIDTH` is at least one. `sum` and `cout` hold the low `WIDTH` bits
+/// and unsigned carry-out of `a + b + cin`, respectively.
+///
+/// ## Tradeoffs
+///
+/// Balanced middle ground between `add_ripple` and `add_kogge_stone`. Uses a
+/// sparse upsweep/downsweep prefix tree with `O(WIDTH)` prefix cells, bounded
+/// fanout, and low wiring congestion, delivering substantially smaller area and
+/// power than `add_kogge_stone` while achieving logarithmic `O(log(WIDTH))`
+/// delay. Critical-path depth is up to `2 * $clog2(WIDTH) - 1` prefix levels
+/// (for `WIDTH >= 2`), making it slower than `add_kogge_stone` for wide adders
+/// but much faster than `add_ripple`.
+pub module add_brent_kung for comb_adder #(
+    param WIDTH: u32 = 16,
+) (
+    a   : input  logic<WIDTH>,
+    b   : input  logic<WIDTH>,
+    cin : input  logic       ,
+    sum : output logic<WIDTH>,
+    cout: output logic       ,
+) {
+    const UP_LEVELS      : u32                          = if WIDTH >= 2 ? $clog2(WIDTH) : 0;
+    const DOWN_LEVELS    : u32                          = if UP_LEVELS >= 1 ? UP_LEVELS - 1 : 0;
+    const LEVELS         : u32                          = UP_LEVELS + DOWN_LEVELS;
+    let   bit_propagate  : logic<WIDTH>                 = a ^ b;
+    var   group_propagate: logic<WIDTH> [UP_LEVELS + 1];
+    var   group_generate : logic<WIDTH> [LEVELS + 1]   ;
+
+    assign group_propagate[0] = bit_propagate;
+    assign group_generate[0]  = (a & b) | (bit_propagate & (cin as WIDTH));
+    // Reduce neighboring groups at the right endpoints of aligned spans.
+    for level in 0..UP_LEVELS :upsweep {
+        const DISTANCE          : u32          = 1 << level;
+        const SPAN_MASK         : u32          = DISTANCE | (DISTANCE - 1);
+        let   previous_propagate: logic<WIDTH> = group_propagate[level];
+        let   previous_generate : logic<WIDTH> = group_generate[level];
+        for i in 0..WIDTH :column {
+            if (i & SPAN_MASK) == SPAN_MASK :combine {
+                assign group_propagate[level + 1][i] = previous_propagate[i] & previous_propagate[i - DISTANCE];
+                assign group_generate[level + 1][i]  = previous_generate[i]
+                    | (previous_propagate[i] & previous_generate[i - DISTANCE]);
+            } else {
+                assign group_propagate[level + 1][i] = previous_propagate[i];
+                assign group_generate[level + 1][i]  = previous_generate[i];
+            }
+        }
+    }
+
+    // Fill the omitted prefixes from left neighbors that already include cin.
+    // Only the right-hand group's propagate from the upsweep is needed here.
+    for level in 0..DOWN_LEVELS :downsweep {
+        const DISTANCE         : u32          = 1 << (DOWN_LEVELS - 1 - level);
+        const PREVIOUS         : u32          = UP_LEVELS + level;
+        let   previous_generate: logic<WIDTH> = group_generate[PREVIOUS];
+        for i in 0..WIDTH :column {
+            if (i + 1) >= 3 * DISTANCE && (i + 1) % (2 * DISTANCE) == DISTANCE :combine {
+                assign group_generate[PREVIOUS + 1][i] = previous_generate[i]
+                    | (group_propagate[UP_LEVELS][i] & previous_generate[i - DISTANCE]);
+            } else {
+                assign group_generate[PREVIOUS + 1][i] = previous_generate[i];
+            }
+        }
+    }
+
+    assign sum  = bit_propagate ^ ((group_generate[LEVELS] << 1) | (cin as WIDTH));
+    assign cout = group_generate[LEVELS][WIDTH - 1];
+}

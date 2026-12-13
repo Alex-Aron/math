@@ -1,0 +1,15 @@
+/// Combinational full-width integer multiplication.
+///
+/// Operand widths are at least one. Each signed flag selects two's-complement
+/// interpretation for its operand. The full product has A_WIDTH + B_WIDTH bits
+/// and is interpreted as signed when either operand is signed.
+pub proto module comb_multiplier #(
+    param A_WIDTH : u32   = 16   ,
+    param B_WIDTH : u32   = 16   ,
+    param A_SIGNED: bbool = false,
+    param B_SIGNED: bbool = false,
+) (
+    a: input  logic<A_WIDTH>          ,
+    b: input  logic<B_WIDTH>          ,
+    p: output logic<A_WIDTH + B_WIDTH>,
+);

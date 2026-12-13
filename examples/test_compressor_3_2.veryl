@@ -1,0 +1,31 @@
+#[test(test_compressor_3_2)]
+module test_compressor_3_2 {
+    inst clock_gen: $tb::clock_gen;
+    var inputs: logic<3>;
+    var sum   : logic   ;
+    var carry : logic   ;
+
+    inst dut: compressor_3_2 (
+        a    : inputs[0],
+        b    : inputs[1],
+        c    : inputs[2],
+        sum             ,
+        carry           ,
+    );
+
+    initial {
+        for bits in 0..8 {
+            inputs = bits as 3;
+            clock_gen.next();
+            let expected: logic<2> = (inputs[0] as 2) + (inputs[1] as 2) + (inputs[2] as 2);
+            $assert(
+                {carry, sum} == expected,
+                "compressor_3_2 inputs=%b expected=%b actual=%b",
+                inputs,
+                expected,
+                {carry, sum},
+            );
+        }
+        $finish();
+    }
+}
