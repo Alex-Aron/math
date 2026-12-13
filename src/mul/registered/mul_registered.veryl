@@ -1,0 +1,76 @@
+/// Registers the product of a built-in combinational multiplier.
+///
+/// Positive operand widths and independent signedness flags follow `full_mul`.
+/// The exact product has `A_WIDTH + B_WIDTH` bits. `KIND` selects the
+/// combinational implementation at elaboration.
+///
+/// The input sampled at edge n is available for downstream capture at
+/// edge n + LATENCY. The unit accepts one input every cycle. The first
+/// stage registers the complete product and later stages delay it.
+/// Reset clears pending validity according to `[build].reset_type`.
+/// A continuous stream may omit both valid ports and count clocks from the
+/// first sample after reset.
+pub module mul_registered #(
+    /// Bit width of operand a (must be >= 1).
+    param A_WIDTH: u32 = 16,
+    /// Bit width of operand b (must be >= 1).
+    param B_WIDTH: u32 = 16,
+    /// Interpret a as signed two's complement when true, unsigned when false.
+    param A_SIGNED: bbool = false,
+    /// Interpret b as signed two's complement when true, unsigned when false.
+    param B_SIGNED: bbool = false,
+    /// Number of product register stages (must be >= 1).
+    param LATENCY: u32 = 1,
+    /// Combinational implementation feeding the registers.
+    param KIND: mul_pkg::mul_kind = mul_pkg::mul_kind::INFERRED,
+) (
+    /// Sampling clock.
+    clk: input clock,
+    /// Reset signal governed by [build].reset_type.
+    rst: input reset,
+    /// Input valid qualifier for a and b. Defaults high for a continuous stream.
+    i_valid: input logic = 1'b1,
+    /// First factor operand (two's complement when A_SIGNED is true).
+    a: input logic<A_WIDTH>,
+    /// Second factor operand (two's complement when B_SIGNED is true).
+    b: input logic<B_WIDTH>,
+    /// Output valid indicator. May be omitted for a continuous stream.
+    o_valid: output logic = _,
+    /// Full-width product of the operands sampled LATENCY cycles earlier.
+    p: output logic<A_WIDTH + B_WIDTH>,
+) {
+    const P_WIDTH: u32                      = A_WIDTH + B_WIDTH;
+    var   product: logic<P_WIDTH>          ;
+    var   valid  : logic<LATENCY>          ;
+    var   data   : logic<P_WIDTH> [LATENCY];
+
+    inst multiply: full_mul #(
+        A_WIDTH   ,
+        B_WIDTH   ,
+        A_SIGNED  ,
+        B_SIGNED  ,
+        KIND      ,
+    ) (
+        a         ,
+        b         ,
+        p: product,
+    );
+
+    assign o_valid = valid[LATENCY - 1];
+    assign p       = data[LATENCY - 1];
+
+    always_ff (clk, rst) {
+        if_reset {
+            valid = '0;
+        } else {
+            valid = (valid << 1) | (i_valid as LATENCY);
+        }
+    }
+
+    always_ff (clk) {
+        data[0] = product;
+        for i in 1..LATENCY {
+            data[i] = data[i - 1];
+        }
+    }
+}

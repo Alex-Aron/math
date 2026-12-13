@@ -39,7 +39,7 @@ Reusable consumers can take the implementation as a generic argument bounded by 
 
 ## Integer multipliers
 
-All multipliers share independent positive operand widths defaulting to 16. [`comb_multiplier`](src/mul/comb/comb_multiplier.veryl), [`pipe_multiplier`](src/mul/pipe/pipe_multiplier.veryl), and [`iter_multiplier`](src/mul/iter/iter_multiplier.veryl) define the combinational, fixed-latency, and ready/valid contracts for direct instantiation or generic bounds. The named `A_SIGNED` and `B_SIGNED` parameters default to `false` and independently select two’s-complement interpretation. The exact product `p` has `A_WIDTH + B_WIDTH` bits and is interpreted as signed when either operand is signed.
+All multipliers share independent positive operand widths defaulting to 16. [`comb_multiplier`](src/mul/comb/comb_multiplier.veryl), [`pipe_multiplier`](src/mul/registered/pipe_multiplier.veryl), and [`iter_multiplier`](src/mul/iter_mul/iter_multiplier.veryl) define the combinational, fixed-latency, and ready/valid contracts for direct instantiation or generic bounds. The named `A_SIGNED` and `B_SIGNED` parameters default to `false` and independently select two’s-complement interpretation. The exact product `p` has `A_WIDTH + B_WIDTH` bits and is interpreted as signed when either operand is signed.
 
 | Module | Contract | Architecture |
 | --- | --- | --- |
@@ -47,8 +47,9 @@ All multipliers share independent positive operand widths defaulting to 16. [`co
 | [`math::mul_array`](src/mul/comb/mul_array.veryl) | Combinational | Radix-2 carry-save array |
 | [`math::mul_wallace`](src/mul/comb/mul_wallace.veryl) | Combinational | Radix-2 Wallace carry-save tree |
 | [`math::mul_dadda`](src/mul/comb/mul_dadda.veryl) | Combinational | Radix-2 Dadda column reduction tree |
-| [`math::mul_pipe_inferred`](src/mul/pipe/mul_pipe_inferred.veryl) | Fixed latency (`LATENCY >= 1`) | Registered inferred product |
-| [`math::mul_iter_shift_add`](src/mul/iter/mul_iter_shift_add.veryl) | Ready/valid iterative | Shift-and-add (`B_WIDTH` compute cycles) |
+| [`math::mul_registered`](src/mul/registered/mul_registered.veryl) | Fixed latency (`LATENCY >= 1`) | Registered product from any `mul_kind` |
+| [`math::mul_pipe_inferred`](src/mul/registered/mul_pipe_inferred.veryl) | Fixed latency (`LATENCY >= 1`) | Registered inferred product |
+| [`math::mul_iter_shift_add`](src/mul/iter_mul/mul_iter_shift_add.veryl) | Ready/valid iterative | Shift-and-add (`B_WIDTH` compute cycles) |
 
 Instantiate an implementation directly, or use [`math::full_mul`](src/mul/comb/full_mul.veryl) with `mul_pkg::mul_kind` to select a built-in combinational architecture at elaboration. `KIND` defaults to `INFERRED`. This example multiplies a signed 16-bit operand by an unsigned 8-bit operand and produces a signed 24-bit product.
 
@@ -66,19 +67,21 @@ module mixed_product (
 
 The array reduces radix-2 partial products in a carry-save chain. Wallace compresses available triples of rows in parallel. Dadda reduces individual columns to predetermined height targets. The three structural combinational architectures share the signed partial-product generator. [Wallace and Dadda reduction](https://www.ece.ucdavis.edu/~vojin/CLASSES/EEC280/Fall99/Arith-Chapter-v6.PDF)
 
-`pipe_multiplier` has `i_valid` and `o_valid` and accepts one input per cycle. For input sampled at edge `n`, a downstream register can capture its product at `n + LATENCY`. `LATENCY` defaults to 1. In `mul_pipe_inferred`, the first stage computes the inferred product and any additional stages delay data and validity together.
+`mul_registered` accepts one input per cycle. A downstream register can capture an input sampled at edge `n` at edge `n + LATENCY`. `LATENCY` defaults to 1, which registers the complete product once. Additional stages delay the product and valid bit together. The full multiplication remains in the first stage. `mul_pipe_inferred` uses the same pipeline with the inferred implementation and satisfies the `pipe_multiplier` prototype.
 
-For a continuous stream, omit `i_valid` and `o_valid`. The input defaults high and the output is left open. Start capturing results `LATENCY` clocks after the first sample after reset. Connect the valid ports to track bubbles when inputs are intermittent. With the default 16-bit operands, the inferred implementation can be instantiated in one line. [Veryl port defaults](https://doc.veryl-lang.org/book/05_language_reference/07_module.html#default-value-of-port)
+For a continuous stream, omit `i_valid` and `o_valid`. The input defaults high and the output is left open. Start capturing results `LATENCY` clocks after the first sample after reset. Connect the valid ports to track bubbles when inputs are intermittent. This instance uses Dadda with the default 16-bit operands and three product registers. [Veryl port defaults](https://doc.veryl-lang.org/book/05_language_reference/07_module.html#default-value-of-port)
 
 ```veryl
-inst product: math::mul_pipe_inferred #(LATENCY: 3) (clk, rst, a, b, p);
+import math::mul_pkg::mul_kind;
+
+inst product: math::mul_registered #( LATENCY: 3, KIND: mul_kind::DADDA ) ( clk, rst, a, b, p );
 ```
 
 `iter_multiplier` accepts operands when the input `i_valid` and output `o_ready` are high at a sampling edge. It transfers a product when the output `o_valid` and input `i_ready` are high. `mul_iter_shift_add` consumes `B_WIDTH` compute cycles after acceptance. The earliest output transfer is `B_WIDTH + 1` cycles after the input transfer, and the minimum initiation interval is `B_WIDTH + 2`. Data and `o_valid` hold while stalled. Both sequential interfaces use Veryl’s generic `reset` type (governed by `[build].reset_type`) to flush transactions.
 
 When migrating named connections from published `0.1.0`, connect the old `i_ready` signal to `o_ready` and the old `o_ready` signal to `i_ready`.
 
-The [pipeline WaveDrom example](src/mul/pipe/mul_pipe_inferred.veryl) shows back-to-back inputs and a bubble. The [iterative example](src/mul/iter/mul_iter_shift_add.veryl) shows computation, stalls, and output transfer. Both render on their generated API pages.
+The [registered multiplier WaveDrom example](src/mul/registered/mul_pipe_inferred.veryl) shows back-to-back inputs and a bubble. The [iterative example](src/mul/iter_mul/mul_iter_shift_add.veryl) shows computation, stalls, and output transfer. Both render on their generated API pages.
 
 ## API documentation
 

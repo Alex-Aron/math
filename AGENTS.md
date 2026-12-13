@@ -25,6 +25,7 @@ Do not sacrifice correctness for a better synthesis estimate. Do not claim that 
 - `compressor_3_2` is the public one-bit compressor and can also be used as a full adder.
 - `comb_multiplier` defines the shared combinational interface for `mul_inferred`, `mul_array`, `mul_wallace`, and `mul_dadda`. All four support independent widths and all four signedness combinations.
 - `full_mul` selects one of the built-in combinational multipliers at elaboration with `mul_pkg::mul_kind`.
+- `mul_registered` uses the same architecture selection and registers the product for a fixed `LATENCY >= 1`.
 - `pipe_multiplier` defines the fixed-latency interface implemented by `mul_pipe_inferred` for throughput of one input per cycle. `iter_multiplier` defines the ready/valid interface implemented by `mul_iter_shift_add` for iterative shift-and-add multiplication.
 - Veryl 0.23.0 is the verified toolchain for the native tests and synthesis smoke projects. Registry publication is pending a public repository URL, a license selection, and an initial Git release.
 
@@ -79,8 +80,8 @@ math/
     add/           # Carry-propagate adder prototype and architectures
     mul/
       comb/        # Combinational prototype and radix-2 architectures
-      pipe/        # Fixed-latency prototype and registered baseline
-      iter/        # Ready/valid prototype and iterative shift-and-add
+      registered/  # Fixed-latency prototype and output-registered multipliers
+      iter_mul/    # Ready/valid prototype and iterative shift-and-add
   examples/        # Native tests discovered by the root project
   scripts/         # Local API documentation build
   bench/

@@ -46,8 +46,8 @@ def group_modules(rows):
     adders = from_source("Adders", "add")
     multiplier_sections = (
         from_source("Combinational", "mul/comb"),
-        from_source("Pipelined", "mul/pipe"),
-        from_source("Iterative", "mul/iter"),
+        from_source("Registered", "mul/registered"),
+        from_source("Iterative", "mul/iter_mul"),
     )
     primitives = from_source("Primitives", "primitives")
     return (

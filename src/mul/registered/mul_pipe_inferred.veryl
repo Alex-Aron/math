@@ -58,37 +58,19 @@ pub module mul_pipe_inferred for pipe_multiplier #(
     /// Full-width exact product of the operands sampled LATENCY cycles earlier.
     p: output logic<A_WIDTH + B_WIDTH>,
 ) {
-    const P_WIDTH: u32                      = A_WIDTH + B_WIDTH;
-    var   product: logic<P_WIDTH>          ;
-    var   valid  : logic<LATENCY>          ;
-    var   data   : logic<P_WIDTH> [LATENCY];
-
-    inst multiply: mul_inferred #(
-        A_WIDTH : A_WIDTH ,
-        B_WIDTH : B_WIDTH ,
-        A_SIGNED: A_SIGNED,
-        B_SIGNED: B_SIGNED,
+    inst impl: mul_registered #(
+        A_WIDTH   ,
+        B_WIDTH   ,
+        A_SIGNED  ,
+        B_SIGNED  ,
+        LATENCY   ,
     ) (
-        a         ,
-        b         ,
-        p: product,
+        clk      ,
+        rst      ,
+        i_valid  ,
+        a        ,
+        b        ,
+        o_valid  ,
+        p        ,
     );
-
-    assign o_valid = valid[LATENCY - 1];
-    assign p       = data[LATENCY - 1];
-
-    always_ff (clk, rst) {
-        if_reset {
-            valid = '0;
-        } else {
-            valid = (valid << 1) | (i_valid as LATENCY);
-        }
-    }
-
-    always_ff (clk) {
-        data[0] = product;
-        for i in 1..LATENCY {
-            data[i] = data[i - 1];
-        }
-    }
 }
