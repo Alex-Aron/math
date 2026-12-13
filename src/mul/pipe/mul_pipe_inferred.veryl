@@ -7,14 +7,8 @@
 /// cycle without stalls. A continuous stream may omit both valid ports and count
 /// clocks from the first sample after reset to determine when to start capturing products.
 ///
-/// ## Tradeoffs
-///
-/// Sustains one multiplication per cycle (initiation interval 1) at the cost of
-/// `LATENCY` register stages (`LATENCY * (A_WIDTH + B_WIDTH)` data flip-flops
-/// plus `LATENCY` valid flip-flops) and higher area and power than unpipelined
-/// combinational or iterative multipliers. Because all `LATENCY` registers
-/// follow the combinational multiplier, `LATENCY > 1` improves clock frequency
-/// only if downstream synthesis performs register retiming across the multiplier.
+/// Each stage holds one full-width product and one valid bit. Increasing
+/// `LATENCY` adds delay stages after the inferred multiply.
 ///
 /// ## Timing example
 ///

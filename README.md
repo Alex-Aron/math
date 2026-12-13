@@ -93,8 +93,6 @@ done
 veryl synth --quiet --top bench_compressor_3_2 --format json > target/smoke/compressor_3_2.json
 ```
 
-The reports include estimated area, critical-path delay, and power. The default runs use the Sky130 model, 100 MHz for the power estimate, and 0.10 switching activity.
-
 The ripple baseline uses inline full-adder equations. A trial that instantiated `compressor_3_2` at each ripple stage passed simulation and Yosys equivalence, but Veryl 0.23.0 reported only two cells for that 16-bit design. The standalone compressor has its own synthesis top.
 
 The [multiplier tests](examples/test_mul_comb.veryl) check all four signedness combinations against widened multiplication across 15 width pairs, including exhaustive small cases. The [sequential tests](examples/test_mul_seq.veryl) verify pipeline delays and bubbles, iterative transfer timing and stalls, and reset during pending work.
@@ -107,6 +105,45 @@ for impl in inferred array wallace dadda pipe_inferred iter_shift_add; do
     veryl synth --quiet --top "bench_mul_${impl}_8" --format json > "target/smoke/${impl}.json"
 done
 ```
+
+### Sky130 estimates
+
+These results use Veryl 0.23.0 and the RTL at `85ebf29`. The estimator uses `sky130_fd_sc_hd` at `tt_025C_1v80` with an FO4 approximation and zero wire load. Power assumes 100 MHz and 0.10 switching activity. Area, delay, and power are tool estimates for these benchmark configurations. [Veryl synthesizer](https://doc.veryl-lang.org/book/06_development_environment/17_synthesizer.html)
+
+#### 16-bit combinational adders
+
+| Architecture | Cells | Area (µm²) | Delay (ns) | Power (µW) |
+| --- | ---: | ---: | ---: | ---: |
+| `add_inferred` | 131 | 923.75 | 0.58 | 10.706 |
+| `add_ripple` | 48 | 460.00 | 1.74 | 5.299 |
+| `add_brent_kung` | 74 | 595.00 | 0.88 | 6.952 |
+| `add_kogge_stone` | 122 | 872.50 | 0.60 | 10.130 |
+| `add_sklansky` | 81 | 651.25 | 0.74 | 7.562 |
+| `add_han_carlson` | 85 | 666.25 | 0.70 | 7.714 |
+| `add_carry_select` | 72 | 715.00 | 1.09 | 7.946 |
+| `add_carry_skip` | 72 | 575.00 | 2.32 | 6.530 |
+
+The inferred adder had the shortest estimated delay, and ripple had the lowest estimated area and power. The carry-skip estimate exceeded ripple on all three metrics. Its longest reported path passed through local ripple stages and bypass multiplexers.
+
+#### 8 × 8 unsigned combinational multipliers
+
+| Architecture | Cells | Area (µm²) | Delay (ns) | Power (µW) |
+| --- | ---: | ---: | ---: | ---: |
+| `mul_inferred` | 312 | 2362.50 | 1.86 | 27.200 |
+| `mul_array` | 242 | 1905.00 | 2.08 | 21.492 |
+| `mul_wallace` | 274 | 2095.00 | 1.62 | 23.788 |
+| `mul_dadda` | 286 | 2152.50 | 1.60 | 24.346 |
+
+The array had the lowest estimated area and power. Wallace and Dadda had shorter estimated paths than the inferred and array implementations in this run.
+
+#### 8 × 8 unsigned sequential multipliers
+
+| Architecture | Minimum cycles between inputs | Flip-flops | Area (µm²) | Delay (ns) | Power (µW) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `mul_pipe_inferred` with `LATENCY = 2` | 1 | 34 | 3127.50 | 1.86 | 122.495 |
+| `mul_iter_shift_add` | 10 | 45 | 2748.75 | 0.83 | 146.711 |
+
+Delay is the estimated critical path within a clock cycle. The reported power assumes the same clock and activity for both implementations. Energy per multiplication also depends on the transaction rate and workload.
 
 ## Publishing
 

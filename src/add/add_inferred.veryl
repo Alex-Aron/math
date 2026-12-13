@@ -3,14 +3,9 @@
 /// `WIDTH` is at least one. `sum` and `cout` hold the low `WIDTH` bits
 /// and unsigned carry-out of `a + b + cin`, respectively.
 ///
-/// ## Tradeoffs
-///
-/// Delegates adder topology to the downstream synthesis tool, which typically
-/// maps to fast dedicated carry chains on FPGAs or a timing-driven prefix
-/// structure in ASIC flows. Serves as the PPA baseline; compared with explicit
-/// structural adders, area and critical-path delay depend on the target library
-/// and synthesis constraints, and the low-bit `+ 1` padding relies on constant
-/// propagation to trim bit 0.
+/// The synthesis tool chooses the adder topology. The low-bit padding folds
+/// carry-in into the widened addition. This module is the adder benchmark
+/// baseline.
 pub module add_inferred for comb_adder #(
     param WIDTH: u32 = 16,
 ) (

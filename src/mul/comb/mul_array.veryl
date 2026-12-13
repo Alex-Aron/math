@@ -3,14 +3,9 @@
 /// Positive operand widths and independent signed flags produce a full
 /// A_WIDTH + B_WIDTH bit product, signed when either operand is signed.
 ///
-/// ## Tradeoffs
-///
-/// Regular, nearest-neighbor carry-save array that typically achieves the
-/// smallest area, lowest cell count, and simplest wiring among the explicit
-/// combinational multipliers. Because partial-product rows accumulate linearly
-/// through `O(B_WIDTH)` carry-save stages, critical-path delay grows linearly
-/// with `B_WIDTH`, making it slower than `mul_wallace` and `mul_dadda` for wide
-/// operands. Placing the narrower operand on `b` reduces array depth.
+/// Each carry-save stage accumulates one partial-product row. The number of
+/// rows grows with `B_WIDTH`, so placing the narrower operand on `b` reduces
+/// the number of stages.
 pub module mul_array for comb_multiplier #(
     param A_WIDTH : u32   = 16   ,
     param B_WIDTH : u32   = 16   ,

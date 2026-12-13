@@ -3,15 +3,9 @@
 /// Positive operand widths and independent signed flags produce a full
 /// A_WIDTH + B_WIDTH bit product, signed when either operand is signed.
 ///
-/// ## Tradeoffs
-///
-/// Compresses triples of partial-product rows in parallel, reducing tree depth
-/// from linear `O(B_WIDTH)` to logarithmic `O(log(B_WIDTH))`. Substantially
-/// faster than `mul_array` as operand widths grow, at the cost of larger area,
-/// higher power, and longer inter-stage wiring. Achieves similar critical-path
-/// delay to `mul_dadda`, with row-level compression that produces a slightly
-/// narrower final carry-propagate addition on sparse edge columns while overall
-/// cell count depends on synthesis constant folding.
+/// Each tree level compresses disjoint triples of partial-product rows in
+/// parallel. The reduction takes logarithmically many levels in the number
+/// of rows and ends with a carry-propagate addition.
 pub module mul_wallace for comb_multiplier #(
     param A_WIDTH : u32   = 16   ,
     param B_WIDTH : u32   = 16   ,

@@ -2,16 +2,9 @@
 ///
 /// `WIDTH` is at least one. `sum` and `cout` hold the low `WIDTH` bits
 /// and unsigned carry-out of `a + b + cin`, respectively.
-/// Each block ripples locally and bypasses its carry chain when all of its bits
-/// propagate. The final block may be shorter.
-///
-/// ## Tradeoffs
-///
-/// Compact speedup over `add_ripple`: avoids duplicating full adder blocks as
-/// in `add_carry_select`, adding only group-propagate AND gates and one carry
-/// bypass MUX per 4-bit block. Achieves lower area and power than
-/// `add_carry_select` and dense prefix adders, with worst-case delay governed
-/// by one initial block ripple, skip-chain MUX steps, and one final block.
+/// Each block ripples locally. Its carry multiplexer selects the incoming
+/// carry directly when all bits in that block propagate. The final block
+/// may be shorter.
 pub module add_carry_skip for comb_adder #(
     param WIDTH: u32 = 16,
 ) (

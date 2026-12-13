@@ -3,13 +3,8 @@
 /// `WIDTH` is at least one. `sum` and `cout` hold the low `WIDTH` bits
 /// and unsigned carry-out of `a + b + cin`, respectively.
 ///
-/// ## Tradeoffs
-///
-/// Fastest explicit structural adder, achieving minimum logarithmic prefix depth
-/// (`$clog2(WIDTH)` levels for `WIDTH >= 2`) with low node fanout. This low
-/// delay comes at the cost of the highest area, prefix cell count
-/// (`O(WIDTH * log2(WIDTH))`), long-distance inter-stage wiring congestion, and
-/// power consumption compared with `add_ripple` and `add_brent_kung`.
+/// The network doubles the carry distance at each level. For `WIDTH >= 2`,
+/// it uses `$clog2(WIDTH)` levels and `O(WIDTH * log2(WIDTH))` prefix cells.
 pub module add_kogge_stone for comb_adder #(
     param WIDTH: u32 = 16,
 ) (

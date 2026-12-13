@@ -3,14 +3,9 @@
 /// Positive operand widths and independent signed flags produce a full
 /// A_WIDTH + B_WIDTH bit product, signed when either operand is signed.
 ///
-/// ## Tradeoffs
-///
-/// Reduces each bit column only as needed to meet the Dadda height schedule
-/// (`2, 3, 4, 6, 9, ...`), achieving logarithmic `O(log(MIN_WIDTH))` tree
-/// depth and low critical-path delay comparable to `mul_wallace`. Faster than
-/// `mul_array` for wider operands, at the cost of larger area, higher power,
-/// and irregular column wiring compared with `mul_array`, plus a wider final
-/// carry-propagate addition across more columns than `mul_wallace`.
+/// Each bit column is reduced only as needed to meet the Dadda height schedule
+/// (`2, 3, 4, 6, 9, ...`). The targets are applied in descending order,
+/// leaving at most two bits per column for the final addition.
 pub module mul_dadda for comb_multiplier #(
     param A_WIDTH : u32   = 16   ,
     param B_WIDTH : u32   = 16   ,

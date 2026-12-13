@@ -3,15 +3,8 @@
 /// `WIDTH` is at least one. `sum` and `cout` hold the low `WIDTH` bits
 /// and unsigned carry-out of `a + b + cin`, respectively.
 ///
-/// ## Tradeoffs
-///
-/// Balanced middle ground between `add_ripple` and `add_kogge_stone`. Uses a
-/// sparse upsweep/downsweep prefix tree with `O(WIDTH)` prefix cells, bounded
-/// fanout, and low wiring congestion, delivering substantially smaller area and
-/// power than `add_kogge_stone` while achieving logarithmic `O(log(WIDTH))`
-/// delay. Critical-path depth is up to `2 * $clog2(WIDTH) - 1` prefix levels
-/// (for `WIDTH >= 2`), making it slower than `add_kogge_stone` for wide adders
-/// but much faster than `add_ripple`.
+/// The sparse upsweep and downsweep use `O(WIDTH)` prefix cells. For
+/// `WIDTH >= 2`, the network has up to `2 * $clog2(WIDTH) - 1` prefix levels.
 pub module add_brent_kung for comb_adder #(
     param WIDTH: u32 = 16,
 ) (

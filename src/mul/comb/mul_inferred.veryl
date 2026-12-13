@@ -4,13 +4,8 @@
 /// operands. The full A_WIDTH + B_WIDTH bit product has signed interpretation
 /// when either operand is signed.
 ///
-/// ## Tradeoffs
-///
-/// Relies on the downstream synthesis tool to choose the partial-product and
-/// reduction topology or infer FPGA DSP blocks. Serves as the combinational PPA
-/// baseline; in gate-level ASIC estimators without custom multiplier synthesis,
-/// it can take more area or delay than an explicit reduction tree such as
-/// `mul_wallace` or `mul_dadda`.
+/// The synthesis tool chooses the multiplier implementation. This module is
+/// the combinational multiplier benchmark baseline.
 pub module mul_inferred for comb_multiplier #(
     param A_WIDTH : u32   = 16   ,
     param B_WIDTH : u32   = 16   ,

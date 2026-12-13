@@ -3,13 +3,8 @@
 /// `WIDTH` is at least one. `sum` and `cout` hold the low `WIDTH` bits
 /// and unsigned carry-out of `a + b + cin`, respectively.
 ///
-/// ## Tradeoffs
-///
-/// Smallest area, lowest cell count, minimal wiring, and lowest switching power
-/// among the explicit structural adders. Carry propagation scales linearly with
-/// `WIDTH` (`O(WIDTH)` delay), making it slower than `add_brent_kung` and
-/// `add_kogge_stone` for wider operands unless mapped onto dedicated FPGA carry
-/// chains.
+/// The carry chain has one stage per bit, so its logic depth grows linearly
+/// with `WIDTH`.
 pub module add_ripple for comb_adder #(
     param WIDTH: u32 = 16,
 ) (

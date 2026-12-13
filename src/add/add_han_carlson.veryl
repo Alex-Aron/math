@@ -6,13 +6,8 @@
 /// A pair reduction feeds a Kogge–Stone network over two-bit groups.
 /// A final local step supplies the carries between the pair boundaries.
 ///
-/// ## Tradeoffs
-///
-/// Hybrid between `add_brent_kung` and `add_kogge_stone`. Runs Kogge–Stone
-/// prefix combining on 2-bit pairs, roughly halving prefix cell count, area,
-/// and wiring congestion relative to `add_kogge_stone` while adding only one
-/// local carry stage (`$clog2(WIDTH / 2) + 2` total prefix levels for even
-/// `WIDTH >= 4`, faster than `add_brent_kung` on wide operands).
+/// The prefix network spans one node per two-bit group. The local step also
+/// computes the last carry when `WIDTH` is odd.
 pub module add_han_carlson for comb_adder #(
     param WIDTH: u32 = 16,
 ) (

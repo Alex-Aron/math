@@ -4,16 +4,8 @@
 /// and unsigned carry-out of `a + b + cin`, respectively.
 ///
 /// Each stage broadcasts the prefix from the lower half of a group to all
-/// columns in its upper half. This gives logarithmic depth with increasing
-/// fanout at the larger group boundaries.
-///
-/// ## Tradeoffs
-///
-/// Matches the minimum prefix depth (`$clog2(WIDTH)` levels for `WIDTH >= 2`)
-/// of `add_kogge_stone` while using roughly half as many prefix cells and
-/// simpler wiring. Trades bounded fanout for high capacitive fanout (`O(WIDTH)`
-/// on upper block boundaries), which can degrade physical delay without buffer
-/// insertion compared with `add_kogge_stone` and `add_brent_kung`.
+/// columns in its upper half. For `WIDTH >= 2`, the network has
+/// `$clog2(WIDTH)` levels. Fanout grows at the larger group boundaries.
 pub module add_sklansky for comb_adder #(
     param WIDTH: u32 = 16,
 ) (

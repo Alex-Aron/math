@@ -3,13 +3,8 @@
 /// `sum` has the input weight and `carry` has twice that weight, so
 /// `sum + 2 * carry = a + b + c` with no overflow.
 ///
-/// ## Tradeoffs
-///
-/// Compresses three equal-weight bits in constant `O(1)` combinational delay
-/// without horizontal carry propagation, allowing multi-operand adders and
-/// multipliers to defer carry-propagate addition to a single final stage. Uses
-/// inline gate equations (two XORs and two-level carry logic) for minimal
-/// per-bit area and zero submodule overhead.
+/// The compressor acts on a single column. Multi-operand adders and
+/// multipliers can use it to defer carry propagation to a final addition.
 pub module compressor_3_2 (
     /// First input bit.
     a: input logic,

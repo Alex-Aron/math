@@ -6,15 +6,9 @@
 /// initiation interval is B_WIDTH + 2. Output data and valid hold under
 /// backpressure. Reset discards the transaction according to `[build].reset_type`.
 ///
-/// ## Tradeoffs
-///
-/// Trades multi-cycle latency (`B_WIDTH` compute cycles; minimum initiation
-/// interval `B_WIDTH + 2`) for a much shorter combinational critical path
-/// (one `A_WIDTH + B_WIDTH`-bit add/subtract per cycle) and `O(A_WIDTH + B_WIDTH)`
-/// datapath scaling instead of `O(A_WIDTH * B_WIDTH)` combinational multiplier
-/// arrays. For narrow operands (such as 8x8), flip-flop and control overhead can
-/// exceed a small combinational array, whereas wider operands gain substantial
-/// area savings; placing the narrower operand on `b` minimizes cycle count.
+/// Each compute cycle updates a full-width accumulator with an addition or
+/// subtraction. Placing the narrower operand on `b` reduces the number of
+/// compute cycles.
 ///
 /// ## Timing example
 ///
