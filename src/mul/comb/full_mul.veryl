@@ -1,0 +1,36 @@
+/// Selects a built-in combinational multiplier at elaboration.
+///
+/// Operand widths are positive and independent. Each signed flag selects
+/// two's-complement interpretation for its operand. The exact product has
+/// `A_WIDTH + B_WIDTH` bits and is signed when either operand is signed.
+pub module full_mul #(
+    /// Bit width of operand a (must be >= 1).
+    param A_WIDTH: u32 = 16,
+    /// Bit width of operand b (must be >= 1).
+    param B_WIDTH: u32 = 16,
+    /// Interpret a as signed two's complement when true, unsigned when false.
+    param A_SIGNED: bbool = false,
+    /// Interpret b as signed two's complement when true, unsigned when false.
+    param B_SIGNED: bbool = false,
+    /// Combinational architecture.
+    param KIND: mul_pkg::mul_kind = mul_pkg::mul_kind::INFERRED,
+) (
+    /// First factor operand (two's complement when A_SIGNED is true).
+    a: input logic<A_WIDTH>,
+    /// Second factor operand (two's complement when B_SIGNED is true).
+    b: input logic<B_WIDTH>,
+    /// Full-width exact product.
+    p: output logic<A_WIDTH + B_WIDTH>,
+) {
+    import mul_pkg::mul_kind;
+
+    if KIND == mul_kind::ARRAY :selected {
+        inst impl: mul_array #( A_WIDTH, B_WIDTH, A_SIGNED, B_SIGNED ) ( a, b, p );
+    } else if KIND == mul_kind::WALLACE {
+        inst impl: mul_wallace #( A_WIDTH, B_WIDTH, A_SIGNED, B_SIGNED ) ( a, b, p );
+    } else if KIND == mul_kind::DADDA {
+        inst impl: mul_dadda #( A_WIDTH, B_WIDTH, A_SIGNED, B_SIGNED ) ( a, b, p );
+    } else {
+        inst impl: mul_inferred #( A_WIDTH, B_WIDTH, A_SIGNED, B_SIGNED ) ( a, b, p );
+    }
+}

@@ -50,19 +50,17 @@ All multipliers share independent positive operand widths defaulting to 16. [`co
 | [`math::mul_pipe_inferred`](src/mul/pipe/mul_pipe_inferred.veryl) | Fixed latency (`LATENCY >= 1`) | Registered inferred product |
 | [`math::mul_iter_shift_add`](src/mul/iter/mul_iter_shift_add.veryl) | Ready/valid iterative | Shift-and-add (`B_WIDTH` compute cycles) |
 
-Instantiate an implementation directly with named parameters, or accept a module bounded by one of the multiplier prototypes in a generic wrapper. This example multiplies a signed 16-bit operand by an unsigned 8-bit operand and produces a signed 24-bit product.
+Instantiate an implementation directly, or use [`math::full_mul`](src/mul/comb/full_mul.veryl) with `mul_pkg::mul_kind` to select a built-in combinational architecture at elaboration. `KIND` defaults to `INFERRED`. This example multiplies a signed 16-bit operand by an unsigned 8-bit operand and produces a signed 24-bit product.
 
 ```veryl
+import math::mul_pkg::mul_kind;
+
 module mixed_product (
-    a: input logic<16>,
-    b: input logic<8>,
+    a: input  logic<16>,
+    b: input  logic<8> ,
     p: output logic<24>,
 ) {
-    inst product: math::mul_dadda #(
-        A_WIDTH : 16  ,
-        B_WIDTH : 8   ,
-        A_SIGNED: true,
-    ) (a, b, p);
+    inst product: math::full_mul #( A_WIDTH: 16, B_WIDTH: 8, A_SIGNED: true, KIND: mul_kind::DADDA ) ( a, b, p );
 }
 ```
 
@@ -110,7 +108,7 @@ veryl synth --quiet --top bench_compressor_3_2 --format json > target/smoke/comp
 
 The ripple baseline uses inline full-adder equations. A trial that instantiated `compressor_3_2` at each ripple stage passed simulation and Yosys equivalence, but Veryl 0.23.0 reported only two cells for that 16-bit design. The standalone compressor has its own synthesis top.
 
-The [multiplier tests](examples/test_mul_comb.veryl) check all four signedness combinations against widened multiplication across 15 width pairs, including exhaustive small cases. The [sequential tests](examples/test_mul_seq.veryl) verify pipeline delays and bubbles, iterative transfer timing and stalls, and reset during pending work.
+The [multiplier tests](examples/test_mul_comb.veryl) check all four signedness combinations against widened multiplication across 15 width pairs, including exhaustive small cases. They also exhaust all inputs for every `full_mul` choice at 3 × 5 bits. The [sequential tests](examples/test_mul_seq.veryl) verify pipeline delays and bubbles, iterative transfer timing and stalls, and reset during pending work.
 
 The [multiplier benchmark project](bench/mul/src/bench_mul.veryl) binds implementations through all three multiplier prototypes (`comb_multiplier`, `pipe_multiplier`, and `iter_multiplier`). From that project's directory, these runs produce comparable unsigned 8 × 8 combinational estimates and separate reports for the sequential implementations.
 

@@ -197,3 +197,70 @@ module test_mul_comb {
         $finish();
     }
 }
+
+#[test(test_full_mul)]
+module test_full_mul {
+    import mul_pkg::mul_kind;
+
+    const COUNT: u32              = 4;
+    const KINDS: mul_kind [COUNT] = '{mul_kind::INFERRED, mul_kind::ARRAY, mul_kind::WALLACE, mul_kind::DADDA,};
+
+    inst clock_gen: $tb::clock_gen;
+    var a              : logic<3>           ;
+    var b              : logic<5>           ;
+    var products       : logic<4, 8> [COUNT];
+    var default_product: logic<8>           ;
+
+    for i in 0..COUNT :architectures {
+        for signs in 0..4 :signedness {
+            inst dut: full_mul #(
+                A_WIDTH : 3             ,
+                B_WIDTH : 5             ,
+                A_SIGNED: signs >= 2,
+                B_SIGNED: signs % 2 == 1,
+                KIND    : KINDS[i]      ,
+            ) (
+                a                    ,
+                b                    ,
+                p: products[i][signs],
+            );
+        }
+    }
+    inst baseline: full_mul #(
+        A_WIDTH: 3,
+        B_WIDTH: 5,
+    ) (
+        a                 ,
+        b                 ,
+        p: default_product,
+    );
+
+    initial {
+        for x in 0..8 {
+            for y in 0..32 {
+                a = x as 3;
+                b = y as 5;
+                clock_gen.next();
+                for signs in 0..4 {
+                    let a_value : signed logic<9> = if signs >= 2 && x >= 4 ? (x as 9) - 9'd8 : x as 9;
+                    let b_value : signed logic<9> = if signs % 2 == 1 && y >= 16 ? (y as 9) - 9'd32 : y as 9;
+                    let expected: logic       <8> = (a_value * b_value) as 8;
+                    for i in 0..COUNT {
+                        $assert(
+                            products[i][signs] == expected,
+                            "full_mul kind=%d signs=%d a=%d b=%d expected=%h actual=%h",
+                            KINDS[i],
+                            signs,
+                            x,
+                            y,
+                            expected,
+                            products[i][signs],
+                        );
+                    }
+                }
+                $assert(default_product == ((x * y) as 8), "full_mul default a=%d b=%d", x, y);
+            }
+        }
+        $finish();
+    }
+}
