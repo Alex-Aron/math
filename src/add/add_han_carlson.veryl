@@ -1,0 +1,77 @@
+/// Combinational unsigned adder with a sparse-2 Han–Carlson prefix network.
+///
+/// `WIDTH` is at least one. `sum` and `cout` hold the low `WIDTH` bits
+/// and unsigned carry-out of `a + b + cin`, respectively.
+///
+/// A pair reduction feeds a Kogge–Stone network over two-bit groups.
+/// A final local step supplies the carries between the pair boundaries.
+///
+/// ## Tradeoffs
+///
+/// Hybrid between `add_brent_kung` and `add_kogge_stone`. Runs Kogge–Stone
+/// prefix combining on 2-bit pairs, roughly halving prefix cell count, area,
+/// and wiring congestion relative to `add_kogge_stone` while adding only one
+/// local carry stage (`$clog2(WIDTH / 2) + 2` total prefix levels for even
+/// `WIDTH >= 4`, faster than `add_brent_kung` on wide operands).
+pub module add_han_carlson for comb_adder #(
+    param WIDTH: u32 = 16,
+) (
+    /// First unsigned addend.
+    a: input logic<WIDTH>,
+    /// Second unsigned addend.
+    b: input logic<WIDTH>,
+    /// Carry-in bit.
+    cin: input logic,
+    /// Low WIDTH sum bits of a + b + cin.
+    sum: output logic<WIDTH>,
+    /// Unsigned carry-out bit (bit WIDTH of a + b + cin).
+    cout: output logic,
+) {
+    let bit_propagate: logic<WIDTH> = a ^ b;
+    let bit_generate : logic<WIDTH> = (a & b) | (bit_propagate & (cin as WIDTH));
+    var carry_after  : logic<WIDTH>;
+
+    assign carry_after[0] = bit_generate[0];
+    if WIDTH >= 2 :paired_prefix {
+        const PAIRS          : u32                       = WIDTH / 2;
+        const LEVELS         : u32                       = if PAIRS >= 2 ? $clog2(PAIRS) : 0;
+        var   group_propagate: logic<PAIRS> [LEVELS + 1];
+        var   group_generate : logic<PAIRS> [LEVELS + 1];
+
+        for i in 0..PAIRS :pair {
+            const LOW : u32 = 2 * i;
+            const HIGH: u32 = LOW + 1;
+            assign group_propagate[0][i] = bit_propagate[HIGH] & bit_propagate[LOW];
+            assign group_generate[0][i]  = bit_generate[HIGH] | (bit_propagate[HIGH] & bit_generate[LOW]);
+        }
+
+        for level in 0..LEVELS :prefix_level {
+            const DISTANCE          : u32          = 1 << level;
+            let   previous_propagate: logic<PAIRS> = group_propagate[level];
+            let   previous_generate : logic<PAIRS> = group_generate[level];
+            for i in 0..PAIRS :column {
+                if i >= DISTANCE :combine {
+                    assign group_propagate[level + 1][i] = previous_propagate[i] & previous_propagate[i - DISTANCE];
+                    assign group_generate[level + 1][i]  = previous_generate[i]
+                        | (previous_propagate[i] & previous_generate[i - DISTANCE]);
+                } else {
+                    assign group_propagate[level + 1][i] = previous_propagate[i];
+                    assign group_generate[level + 1][i]  = previous_generate[i];
+                }
+            }
+        }
+
+        for i in 0..PAIRS :final_carries {
+            const HIGH         : u32   = 2 * i + 1;
+            let   pair_generate: logic = group_generate[LEVELS][i];
+            assign carry_after[HIGH] = pair_generate;
+            // Also handles the final unpaired bit when WIDTH is odd.
+            if HIGH + 1 <: WIDTH :next_bit {
+                assign carry_after[HIGH + 1] = bit_generate[HIGH + 1] | (bit_propagate[HIGH + 1] & pair_generate);
+            }
+        }
+    }
+
+    assign sum  = bit_propagate ^ ((carry_after << 1) | (cin as WIDTH));
+    assign cout = carry_after[WIDTH - 1];
+}

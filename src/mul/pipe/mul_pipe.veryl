@@ -3,19 +3,28 @@
 /// Positive operand widths and independent signed flags produce a full-width
 /// product. The pipeline accepts one input per cycle with no backpressure.
 /// An input sampled at edge n can be captured at edge n + LATENCY.
-/// Active-high synchronous reset clears all pending valid transactions.
+/// Reset clears all pending valid transactions according to `[build].reset_type`.
+/// A continuous stream may omit both valid ports and count clocks from the
+/// first sample after reset to determine when to start capturing products.
 pub module mul_pipe::<IMPL: pipe_multiplier, A_WIDTH: u32 = 16, B_WIDTH: u32 = 16> #(
     param A_SIGNED: bbool = false,
     param B_SIGNED: bbool = false,
     param LATENCY : u32   = 1    ,
 ) (
-    clk    : input  clock                             ,
-    rst    : input  reset_sync_high                   ,
-    i_valid: input  logic                             ,
-    a      : input  logic          <A_WIDTH>          ,
-    b      : input  logic          <B_WIDTH>          ,
-    o_valid: output logic                             ,
-    p      : output logic          <A_WIDTH + B_WIDTH>,
+    /// Sampling clock.
+    clk: input clock,
+    /// Reset signal governed by [build].reset_type.
+    rst: input reset,
+    /// Input valid qualifier for a and b. Defaults high for a continuous stream.
+    i_valid: input logic = 1'b1,
+    /// First factor operand (two's complement when A_SIGNED is true).
+    a: input logic<A_WIDTH>,
+    /// Second factor operand (two's complement when B_SIGNED is true).
+    b: input logic<B_WIDTH>,
+    /// Output valid indicator asserted LATENCY cycles after an accepted input. May be omitted.
+    o_valid: output logic = _,
+    /// Full-width exact product of the operands sampled LATENCY cycles earlier.
+    p: output logic<A_WIDTH + B_WIDTH>,
 ) {
     inst impl: IMPL #(
         A_WIDTH : A_WIDTH ,

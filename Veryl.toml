@@ -1,7 +1,10 @@
 [project]
 name = "math"
 version = "0.1.0"
+authors = ["Alexander Aron aronmalex@gmail.com"]
 description = "Parameterized arithmetic RTL with interchangeable hardware architectures."
+license = "MIT"
+repository = "https://github.com/Alex-Aron/math.git"
 
 [build]
 sources = ["src"]

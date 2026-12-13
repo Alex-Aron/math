@@ -14,11 +14,16 @@
 pub module add_inferred for comb_adder #(
     param WIDTH: u32 = 16,
 ) (
-    a   : input  logic<WIDTH>,
-    b   : input  logic<WIDTH>,
-    cin : input  logic       ,
-    sum : output logic<WIDTH>,
-    cout: output logic       ,
+    /// First unsigned addend.
+    a: input logic<WIDTH>,
+    /// Second unsigned addend.
+    b: input logic<WIDTH>,
+    /// Carry-in bit.
+    cin: input logic,
+    /// Low WIDTH sum bits of a + b + cin.
+    sum: output logic<WIDTH>,
+    /// Unsigned carry-out bit (bit WIDTH of a + b + cin).
+    cout: output logic,
 ) {
     // The extra low bits add cin + 1, which carries into a + b exactly when cin is set.
     let result: logic<WIDTH + 2> = {1'b0, a, cin} + {1'b0, b, 1'b1};

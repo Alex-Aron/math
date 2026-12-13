@@ -9,7 +9,10 @@ pub proto module comb_multiplier #(
     param A_SIGNED: bbool = false,
     param B_SIGNED: bbool = false,
 ) (
-    a: input  logic<A_WIDTH>          ,
-    b: input  logic<B_WIDTH>          ,
+    /// First factor operand (two's complement when A_SIGNED is true).
+    a: input logic<A_WIDTH>,
+    /// Second factor operand (two's complement when B_SIGNED is true).
+    b: input logic<B_WIDTH>,
+    /// Full-width exact product (a * b), signed when either operand is signed.
     p: output logic<A_WIDTH + B_WIDTH>,
 );

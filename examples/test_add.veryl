@@ -23,17 +23,21 @@ module add_test_case::<ADD: comb_adder> #(
 #[test(test_add)]
 module test_add {
     const SEED       : u64               = 42;
-    const WIDTH_COUNT: u32               = 15;
-    const WIDTHS     : u32 [WIDTH_COUNT] = '{1, 2, 3, 4, 5, 7, 8, 9, 16, 17, 31, 32, 33, 63, 64};
+    const WIDTH_COUNT: u32               = 16;
+    const WIDTHS     : u32 [WIDTH_COUNT] = '{1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 17, 31, 32, 33, 63, 64};
     inst clock_gen: $tb::clock_gen;
-    var rng        : $tb::random::<u64>                  ;
-    var a          : logic             <64>              ;
-    var b          : logic             <64>              ;
-    var cin        : logic                               ;
-    var inferred   : logic             <65> [WIDTH_COUNT];
-    var ripple     : logic             <65> [WIDTH_COUNT];
-    var brent_kung : logic             <65> [WIDTH_COUNT];
-    var kogge_stone: logic             <65> [WIDTH_COUNT];
+    var rng         : $tb::random::<u64>                  ;
+    var a           : logic             <64>              ;
+    var b           : logic             <64>              ;
+    var cin         : logic                               ;
+    var inferred    : logic             <65> [WIDTH_COUNT];
+    var ripple      : logic             <65> [WIDTH_COUNT];
+    var brent_kung  : logic             <65> [WIDTH_COUNT];
+    var kogge_stone : logic             <65> [WIDTH_COUNT];
+    var sklansky    : logic             <65> [WIDTH_COUNT];
+    var han_carlson : logic             <65> [WIDTH_COUNT];
+    var carry_select: logic             <65> [WIDTH_COUNT];
+    var carry_skip  : logic             <65> [WIDTH_COUNT];
 
     for i in 0..WIDTH_COUNT :width_case {
         const WIDTH: u32 = WIDTHS[i];
@@ -68,6 +72,38 @@ module test_add {
             y     : b             ,
             cin                   ,
             result: kogge_stone[i],
+        );
+        inst sklansky_dut: add_test_case::<add_sklansky> #(
+            WIDTH: WIDTH,
+        ) (
+            x     : a          ,
+            y     : b          ,
+            cin                ,
+            result: sklansky[i],
+        );
+        inst han_carlson_dut: add_test_case::<add_han_carlson> #(
+            WIDTH: WIDTH,
+        ) (
+            x     : a             ,
+            y     : b             ,
+            cin                   ,
+            result: han_carlson[i],
+        );
+        inst carry_select_dut: add_test_case::<add_carry_select> #(
+            WIDTH: WIDTH,
+        ) (
+            x     : a              ,
+            y     : b              ,
+            cin                    ,
+            result: carry_select[i],
+        );
+        inst carry_skip_dut: add_test_case::<add_carry_skip> #(
+            WIDTH: WIDTH,
+        ) (
+            x     : a            ,
+            y     : b            ,
+            cin                  ,
+            result: carry_skip[i],
         );
     }
 
@@ -114,6 +150,10 @@ module test_add {
             check_result("add_ripple", width, a_ref, b_ref, carry_in, expected, ripple[i]);
             check_result("add_brent_kung", width, a_ref, b_ref, carry_in, expected, brent_kung[i]);
             check_result("add_kogge_stone", width, a_ref, b_ref, carry_in, expected, kogge_stone[i]);
+            check_result("add_sklansky", width, a_ref, b_ref, carry_in, expected, sklansky[i]);
+            check_result("add_han_carlson", width, a_ref, b_ref, carry_in, expected, han_carlson[i]);
+            check_result("add_carry_select", width, a_ref, b_ref, carry_in, expected, carry_select[i]);
+            check_result("add_carry_skip", width, a_ref, b_ref, carry_in, expected, carry_skip[i]);
         }
     }
 

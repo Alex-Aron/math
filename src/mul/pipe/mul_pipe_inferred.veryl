@@ -3,8 +3,9 @@
 /// The first stage computes the full product with independent operand signedness.
 /// Additional stages delay the product and valid bit together. Widths are
 /// positive. Capture is at n + LATENCY for an input sampled at n.
-/// Active-high synchronous reset flushes validity. Throughput is one per
-/// cycle without stalls, and p is meaningful only while o_valid is high.
+/// Reset flushes validity according to `[build].reset_type`. Throughput is one per
+/// cycle without stalls. A continuous stream may omit both valid ports and count
+/// clocks from the first sample after reset to determine when to start capturing products.
 ///
 /// ## Tradeoffs
 ///
@@ -17,7 +18,8 @@
 ///
 /// ## Timing example
 ///
-/// With `LATENCY = 2`, the inputs sampled at rising edges 1, 2, and 4
+/// Assuming active-high synchronous reset (`reset_type = "sync_high"`) and
+/// `LATENCY = 2`, the inputs sampled at rising edges 1, 2, and 4
 /// produce results for capture at edges 3, 4, and 6. The bubble at edge 3
 /// appears at edge 5. Each column shows the values sampled at that edge.
 ///
@@ -42,13 +44,20 @@ pub module mul_pipe_inferred for pipe_multiplier #(
     param B_SIGNED: bbool = false,
     param LATENCY : u32   = 1    ,
 ) (
-    clk    : input  clock                             ,
-    rst    : input  reset_sync_high                   ,
-    i_valid: input  logic                             ,
-    a      : input  logic          <A_WIDTH>          ,
-    b      : input  logic          <B_WIDTH>          ,
-    o_valid: output logic                             ,
-    p      : output logic          <A_WIDTH + B_WIDTH>,
+    /// Sampling clock.
+    clk: input clock,
+    /// Reset signal governed by [build].reset_type.
+    rst: input reset,
+    /// Input valid qualifier for a and b. Defaults high for a continuous stream.
+    i_valid: input logic = 1'b1,
+    /// First factor operand (two's complement when A_SIGNED is true).
+    a: input logic<A_WIDTH>,
+    /// Second factor operand (two's complement when B_SIGNED is true).
+    b: input logic<B_WIDTH>,
+    /// Output valid indicator asserted LATENCY cycles after an accepted input. May be omitted.
+    o_valid: output logic = _,
+    /// Full-width exact product of the operands sampled LATENCY cycles earlier.
+    p: output logic<A_WIDTH + B_WIDTH>,
 ) {
     const P_WIDTH: u32                      = A_WIDTH + B_WIDTH;
     var   product: logic<P_WIDTH>          ;

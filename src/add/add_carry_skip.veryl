@@ -1,0 +1,57 @@
+/// Combinational unsigned carry-skip adder with four-bit blocks.
+///
+/// `WIDTH` is at least one. `sum` and `cout` hold the low `WIDTH` bits
+/// and unsigned carry-out of `a + b + cin`, respectively.
+/// Each block ripples locally and bypasses its carry chain when all of its bits
+/// propagate. The final block may be shorter.
+///
+/// ## Tradeoffs
+///
+/// Compact speedup over `add_ripple`: avoids duplicating full adder blocks as
+/// in `add_carry_select`, adding only group-propagate AND gates and one carry
+/// bypass MUX per 4-bit block. Achieves lower area and power than
+/// `add_carry_select` and dense prefix adders, with worst-case delay governed
+/// by one initial block ripple, skip-chain MUX steps, and one final block.
+pub module add_carry_skip for comb_adder #(
+    param WIDTH: u32 = 16,
+) (
+    /// First unsigned addend.
+    a: input logic<WIDTH>,
+    /// Second unsigned addend.
+    b: input logic<WIDTH>,
+    /// Carry-in bit.
+    cin: input logic,
+    /// Low WIDTH sum bits of a + b + cin.
+    sum: output logic<WIDTH>,
+    /// Unsigned carry-out bit (bit WIDTH of a + b + cin).
+    cout: output logic,
+) {
+    const BLOCK_WIDTH: u32               = 4;
+    const BLOCKS     : u32               = WIDTH / BLOCK_WIDTH + (if WIDTH % BLOCK_WIDTH != 0 ? 1 : 0);
+    var   block_carry: logic<BLOCKS + 1>;
+
+    assign block_carry[0] = cin;
+    for i in 0..BLOCKS :block_slice {
+        const LOW        : u32         = i * BLOCK_WIDTH;
+        const REMAINING  : u32         = WIDTH - LOW;
+        const SIZE       : u32         = if REMAINING <: BLOCK_WIDTH ? REMAINING : BLOCK_WIDTH;
+        const HIGH       : u32         = LOW + SIZE - 1;
+        let   carry_in   : logic       = block_carry[i];
+        let   propagate  : logic<SIZE> = a[HIGH:LOW] ^ b[HIGH:LOW];
+        var   block_sum  : logic<SIZE>;
+        var   ripple_cout: logic      ;
+        inst local_adder: add_ripple #(
+            WIDTH: SIZE,
+        ) (
+            a   : a[HIGH:LOW],
+            b   : b[HIGH:LOW],
+            cin : carry_in   ,
+            sum : block_sum  ,
+            cout: ripple_cout,
+        );
+
+        assign sum[HIGH:LOW]      = block_sum;
+        assign block_carry[i + 1] = if propagate == '1 ? carry_in : ripple_cout;
+    }
+    assign cout = block_carry[BLOCKS];
+}

@@ -13,18 +13,19 @@ package mul_seq_test_reference {
 #[test(test_mul_pipe)]
 module test_mul_pipe {
     inst clk: $tb::clock_gen;
-    var reset_level  : logic                    ;
-    let rst          : reset_sync_high           = reset_level as reset_sync_high;
-    var a            : logic          <3>       ;
-    var b            : logic          <2>       ;
-    var i_valid      : logic                    ;
-    var valid_one    : logic          <4>       ;
-    var valid_three  : logic          <4>       ;
-    var p_one        : logic          <4, 5>    ;
-    var p_three      : logic          <4, 5>    ;
-    var a_history    : logic          <3>    [3];
-    var b_history    : logic          <2>    [3];
-    var valid_history: logic          <3>       ;
+    inst rst: $tb::reset_gen (
+        clk: clk,
+    );
+    var a            : logic<3>       ;
+    var b            : logic<2>       ;
+    var i_valid      : logic          ;
+    var valid_one    : logic<4>       ;
+    var valid_three  : logic<4>       ;
+    var p_one        : logic<4, 5>    ;
+    var p_three      : logic<4, 5>    ;
+    var a_history    : logic<3>    [3];
+    var b_history    : logic<2>    [3];
+    var valid_history: logic<3>       ;
 
     for signs in 0..4 :sign_case {
         inst one: mul_pipe::<mul_pipe_inferred, 3, 2> #(
@@ -55,23 +56,30 @@ module test_mul_pipe {
         );
     }
 
+    function reset_all () {
+        valid_history = '0;
+        rst.assert();
+        for signs in 0..4 {
+            $assert(valid_one[signs] == 0, "reset validity LATENCY=1 signs=%d", signs);
+            $assert(valid_three[signs] == 0, "reset validity LATENCY=3 signs=%d", signs);
+        }
+    }
+
     function cycle (
-        x        : input logic<3>,
-        y        : input logic<2>,
-        valid    : input logic   ,
-        reset_now: input logic   ,
+        x    : input logic<3>,
+        y    : input logic<2>,
+        valid: input logic   ,
     ) {
         a             = x;
         b             = y;
         i_valid       = valid;
-        reset_level   = reset_now;
         a_history[2]  = a_history[1];
         b_history[2]  = b_history[1];
         a_history[1]  = a_history[0];
         b_history[1]  = b_history[0];
         a_history[0]  = x;
         b_history[0]  = y;
-        valid_history = if reset_now ? '0 : ((valid_history << 1) | (valid as 3));
+        valid_history = (valid_history << 1) | (valid as 3);
         clk.next();
         for signs in 0..4 {
             $assert(valid_one[signs] == valid_history[0], "LATENCY=1 validity signs=%d", signs);
@@ -100,18 +108,77 @@ module test_mul_pipe {
     }
 
     initial {
-        cycle(0, 0, 0, 1);
+        a       = 0;
+        b       = 0;
+        i_valid = 0;
+        reset_all();
         for x in 0..8 {
             for y in 0..4 {
-                cycle(x as 3, y as 2, 1, 0);
+                cycle(x as 3, y as 2, 1);
             }
-            cycle('1, '1, 0, 0);
+            cycle('1, '1, 0);
         }
-        cycle(7, 3, 1, 1);
-        cycle(5, 2, 1, 0);
-        cycle(0, 0, 0, 0);
-        cycle(0, 0, 0, 0);
-        cycle(0, 0, 0, 0);
+        cycle(6, 2, 1);
+        cycle(4, 3, 1);
+        a       = 7;
+        b       = 3;
+        i_valid = 1;
+        reset_all();
+        cycle(5, 2, 1);
+        cycle(0, 0, 0);
+        cycle(0, 0, 0);
+        cycle(0, 0, 0);
+        $finish();
+    }
+}
+
+#[test(test_mul_pipe_defaults)]
+module test_mul_pipe_defaults {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+    var a             : logic<3>;
+    var b             : logic<2>;
+    var p             : logic<5>;
+    var direct_product: logic<5>;
+    var o_valid       : logic   ;
+
+    inst stream: mul_pipe::<mul_pipe_inferred, 3, 2> #( LATENCY: 2 ) ( clk, rst, a, b, p );
+    inst direct: mul_pipe_inferred #(
+        A_WIDTH: 3,
+        B_WIDTH: 2,
+        LATENCY: 2,
+    ) (
+        clk                    ,
+        rst                    ,
+        a                      ,
+        b                      ,
+        o_valid                ,
+        p      : direct_product,
+    );
+
+    initial {
+        a = 0;
+        b = 0;
+        rst.assert();
+        $assert(!o_valid);
+
+        a = 3;
+        b = 2;
+        clk.next();
+        $assert(!o_valid);
+
+        a = 7;
+        b = 3;
+        clk.next();
+        $assert(o_valid && p == 6 && direct_product == 6);
+
+        a = 2;
+        b = 1;
+        clk.next();
+        $assert(o_valid && p == 21 && direct_product == 21);
+
+        clk.next();
+        $assert(o_valid && p == 2 && direct_product == 2);
         $finish();
     }
 }
@@ -119,18 +186,19 @@ module test_mul_pipe {
 #[test(test_mul_iter)]
 module test_mul_iter {
     inst clk: $tb::clock_gen;
-    var reset_level: logic                ;
-    let rst        : reset_sync_high       = reset_level as reset_sync_high;
-    var a          : logic          <3>   ;
-    var b          : logic          <2>   ;
-    var i_valid    : logic                ;
-    var o_ready    : logic                ;
-    var i_ready    : logic          <4>   ;
-    var o_valid    : logic          <4>   ;
-    var products   : logic          <4, 5>;
-    var one_i_ready: logic                ;
-    var one_o_valid: logic                ;
-    var one_product: logic          <2>   ;
+    inst rst: $tb::reset_gen (
+        clk: clk,
+    );
+    var a          : logic<3>   ;
+    var b          : logic<2>   ;
+    var i_valid    : logic      ;
+    var o_ready    : logic      ;
+    var i_ready    : logic<4>   ;
+    var o_valid    : logic<4>   ;
+    var products   : logic<4, 5>;
+    var one_i_ready: logic      ;
+    var one_o_valid: logic      ;
+    var one_product: logic<2>   ;
 
     for signs in 0..4 :sign_case {
         inst dut: mul_iter::<mul_iter_shift_add, 3, 2> #(
@@ -164,9 +232,7 @@ module test_mul_iter {
     );
 
     function reset_all () {
-        reset_level = 1;
-        clk.next();
-        reset_level = 0;
+        rst.assert();
         $assert(i_ready == '1 && o_valid == '0 && one_i_ready && !one_o_valid);
     }
 

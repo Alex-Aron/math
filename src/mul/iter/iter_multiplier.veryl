@@ -2,22 +2,31 @@
 ///
 /// Transfers occur at sampling edges with ready and valid both high and reset
 /// inactive. Each accepted input yields one output in order. The implementation
-/// holds p and o_valid stable while o_ready is low. Active-high synchronous
-/// reset discards work and pending outputs. Operand widths and signed flags
-/// follow comb_multiplier.
+/// holds p and o_valid stable while o_ready is low. Reset discards work and
+/// pending outputs according to `[build].reset_type`. Operand widths and signed
+/// flags follow comb_multiplier.
 pub proto module iter_multiplier #(
     param A_WIDTH : u32   = 16   ,
     param B_WIDTH : u32   = 16   ,
     param A_SIGNED: bbool = false,
     param B_SIGNED: bbool = false,
 ) (
-    clk    : input  clock                             ,
-    rst    : input  reset_sync_high                   ,
-    i_valid: input  logic                             ,
-    i_ready: output logic                             ,
-    a      : input  logic          <A_WIDTH>          ,
-    b      : input  logic          <B_WIDTH>          ,
-    o_valid: output logic                             ,
-    o_ready: input  logic                             ,
-    p      : output logic          <A_WIDTH + B_WIDTH>,
+    /// Sampling clock.
+    clk: input clock,
+    /// Reset signal governed by [build].reset_type.
+    rst: input reset,
+    /// Input handshake valid for a and b.
+    i_valid: input logic,
+    /// Input handshake ready; asserted when idle and able to accept operands.
+    i_ready: output logic,
+    /// First factor operand (two's complement when A_SIGNED is true).
+    a: input logic<A_WIDTH>,
+    /// Second factor operand (two's complement when B_SIGNED is true).
+    b: input logic<B_WIDTH>,
+    /// Output handshake valid; held with p until o_ready transfers the result.
+    o_valid: output logic,
+    /// Output handshake ready from downstream consumer.
+    o_ready: input logic,
+    /// Full-width exact product (a * b), valid while o_valid is asserted.
+    p: output logic<A_WIDTH + B_WIDTH>,
 );

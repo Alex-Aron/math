@@ -25,10 +25,14 @@ module mul_radix2 #(
     param A_SIGNED: bbool = false,
     param B_SIGNED: bbool = false,
 ) (
-    a         : input  logic<A_WIDTH>                    ,
-    b         : input  logic<B_WIDTH>                    ,
-    partials  : output logic<A_WIDTH>           [B_WIDTH],
-    correction: output logic<A_WIDTH + B_WIDTH>          ,
+    /// Multiplicand operand (two's complement when A_SIGNED is true).
+    a: input logic<A_WIDTH>,
+    /// Multiplier operand (two's complement when B_SIGNED is true).
+    b: input logic<B_WIDTH>,
+    /// Sign-adjusted radix-2 partial-product rows, one per bit of b.
+    partials: output logic<A_WIDTH> [B_WIDTH],
+    /// Constant modulo 2**(A_WIDTH + B_WIDTH) sign-correction vector.
+    correction: output logic<A_WIDTH + B_WIDTH>,
 ) {
     const A_SIGN_MASK: logic<A_WIDTH> = if A_SIGNED ? (1 as A_WIDTH) << (A_WIDTH - 1) : 0;
     for i in 0..B_WIDTH :partial_row {

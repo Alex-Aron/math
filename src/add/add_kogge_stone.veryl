@@ -13,11 +13,16 @@
 pub module add_kogge_stone for comb_adder #(
     param WIDTH: u32 = 16,
 ) (
-    a   : input  logic<WIDTH>,
-    b   : input  logic<WIDTH>,
-    cin : input  logic       ,
-    sum : output logic<WIDTH>,
-    cout: output logic       ,
+    /// First unsigned addend.
+    a: input logic<WIDTH>,
+    /// Second unsigned addend.
+    b: input logic<WIDTH>,
+    /// Carry-in bit.
+    cin: input logic,
+    /// Low WIDTH sum bits of a + b + cin.
+    sum: output logic<WIDTH>,
+    /// Unsigned carry-out bit (bit WIDTH of a + b + cin).
+    cout: output logic,
 ) {
     const LEVELS         : u32                       = if WIDTH >= 2 ? $clog2(WIDTH) : 0;
     let   bit_propagate  : logic<WIDTH>              = a ^ b;

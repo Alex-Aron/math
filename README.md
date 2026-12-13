@@ -4,7 +4,7 @@
 
 ## Combinational adders
 
-[`comb_adder`](src/add/comb_adder.veryl) defines the shared interface. `WIDTH` defaults to 16 and must be at least 1. `a` and `b` are unsigned `WIDTH`-bit operands and `cin` is a one-bit carry-in. The `WIDTH`-bit `sum` and one-bit `cout` together represent the full unsigned result `a + b + cin`. `cout` is the high bit of that result. Both implementations are combinational and expose no signed overflow flag.
+[`comb_adder`](src/add/comb_adder.veryl) defines the shared combinational interface. `WIDTH` defaults to 16 and must be at least 1. `a` and `b` are unsigned `WIDTH`-bit operands and `cin` is a one-bit carry-in. The `WIDTH`-bit `sum` and one-bit `cout` together represent the full unsigned result `a + b + cin`. `cout` is the high bit of that result.
 
 | Module | Architecture |
 | --- | --- |
@@ -12,6 +12,10 @@
 | [`math::add_ripple`](src/add/add_ripple.veryl) | One structural carry stage per bit, connected from LSB to MSB |
 | [`math::add_brent_kung`](src/add/add_brent_kung.veryl) | Sparse parallel-prefix network with an upsweep and downsweep |
 | [`math::add_kogge_stone`](src/add/add_kogge_stone.veryl) | Parallel-prefix network with doubling carry distance at each stage |
+| [`math::add_sklansky`](src/add/add_sklansky.veryl) | Parallel-prefix network that broadcasts the lower half-group prefix at each stage |
+| [`math::add_han_carlson`](src/add/add_han_carlson.veryl) | Sparse-2 parallel-prefix network with a pair reduction and local carry completion |
+| [`math::add_carry_select`](src/add/add_carry_select.veryl) | Four-bit blocks that precompute both carry-in cases above the first block |
+| [`math::add_carry_skip`](src/add/add_carry_skip.veryl) | Four-bit ripple blocks with a carry bypass when every bit propagates |
 
 A consumer can instantiate an implementation directly.
 
@@ -19,7 +23,7 @@ A consumer can instantiate an implementation directly.
 inst add: math::add_ripple #(WIDTH: 8) (a, b, cin, sum, cout);
 ```
 
-Reusable consumers can take the implementation as a generic argument bounded by `math::comb_adder`. The [benchmark project](bench/adder/src/bench_adder.veryl) uses this pattern for all four implementations, for example `adder::<math::add_brent_kung, 16>`. A new architecture can implement the prototype and plug into the same consumer. An enum paired with a generate `if` also selects at elaboration, and its defining module owns the list of supported implementations.
+Reusable consumers can take the implementation as a generic argument bounded by `math::comb_adder`. The [benchmark project](bench/adder/src/bench_adder.veryl) uses this pattern for all eight implementations, for example `adder::<math::add_brent_kung, 16>`. A new architecture can implement the prototype and plug into the same consumer. An enum paired with a generate `if` also selects at elaboration, and its defining module owns the list of supported implementations.
 
 ## Primitives
 
@@ -53,20 +57,37 @@ The array reduces radix-2 partial products in a carry-save chain. Wallace compre
 
 `mul_pipe` has `i_valid` and `o_valid` and accepts one input per cycle. For input sampled at edge `n`, a downstream register can capture its product at `n + LATENCY`. `LATENCY` defaults to 1. The first stage computes the inferred product and any additional stages delay data and validity together.
 
-`mul_iter` transfers input when `i_valid` and `i_ready` are high at a sampling edge, and transfers output when `o_valid` and `o_ready` are high. Its shift-and-add implementation consumes `B_WIDTH` compute cycles after acceptance. The earliest output transfer is `B_WIDTH + 1` cycles after the input transfer, and the minimum initiation interval is `B_WIDTH + 2`. Data and `o_valid` hold while stalled. Both sequential interfaces use active-high synchronous reset to flush transactions.
+For a continuous stream, omit `i_valid` and `o_valid`. The input defaults high and the output is left open. Start capturing results `LATENCY` clocks after the first sample after reset. Connect the valid ports to track bubbles when inputs are intermittent. With the default 16-bit operands, the inferred implementation can be instantiated in one line. [Veryl port defaults](https://doc.veryl-lang.org/book/05_language_reference/07_module.html#default-value-of-port)
 
-Run `veryl doc` to render the WaveDrom timing examples on the `mul_pipe_inferred` and `mul_iter_shift_add` API pages. The [pipeline example](src/mul/pipe/mul_pipe_inferred.veryl) shows back-to-back inputs and a bubble. The [iterative example](src/mul/iter/mul_iter_shift_add.veryl) shows computation, stalls, and output transfer.
+```veryl
+inst product: math::mul_pipe_inferred #(LATENCY: 3) (clk, rst, a, b, p);
+```
+
+`mul_iter` transfers input when `i_valid` and `i_ready` are high at a sampling edge, and transfers output when `o_valid` and `o_ready` are high. Its shift-and-add implementation consumes `B_WIDTH` compute cycles after acceptance. The earliest output transfer is `B_WIDTH + 1` cycles after the input transfer, and the minimum initiation interval is `B_WIDTH + 2`. Data and `o_valid` hold while stalled. Both sequential interfaces use Veryl’s generic `reset` type (governed by `[build].reset_type`) to flush transactions.
+
+The [pipeline WaveDrom example](src/mul/pipe/mul_pipe_inferred.veryl) shows back-to-back inputs and a bubble. The [iterative example](src/mul/iter/mul_iter_shift_add.veryl) shows computation, stalls, and output transfer. Both render on their generated API pages.
+
+## API documentation
+
+Build and serve the grouped API docs from the project root.
+
+```sh
+python3 scripts/build_docs.py
+python3 -m http.server --bind 127.0.0.1 --directory doc 8000
+```
+
+Open [the local docs](http://127.0.0.1:8000/) and expand **Modules**. The sidebar and module index group adders, multipliers, and primitives. Multipliers are grouped by timing contract. `veryl doc` generates the standard Veryl layout used by the registry. [Veryl documentation guide](https://doc.veryl-lang.org/book/06_development_environment/10_documentation.html) · [Registry workflow](https://github.com/veryl-lang/registry)
 
 ## Verification and synthesis
 
-Run `veryl check`, `veryl test --seed 42`, `veryl build`, and `veryl doc` from the project root. The [adder test](examples/test_add.veryl) uses a shared generic harness and a widened reference. It exhausts all operand pairs and carry inputs for widths 1 through 4 and runs directed and seeded vectors across 15 widths up to 64. The [compressor test](examples/test_compressor_3_2.veryl) covers all eight input patterns.
+Run `veryl check`, `veryl test --seed 42`, `veryl build`, and `veryl doc` from the project root. The [adder test](examples/test_add.veryl) uses a shared generic harness and a widened reference. It exhausts all operand pairs and carry inputs for widths 1 through 4 and runs directed and seeded vectors across 16 widths up to 64. The [compressor test](examples/test_compressor_3_2.veryl) covers all eight input patterns.
 
 The benchmark tops bind identical 16-bit interfaces with all inputs and outputs exposed. Run them from the project root with Veryl 0.23.0.
 
 ```sh
 cd bench/adder
 mkdir -p target/smoke
-for arch in inferred ripple brent_kung kogge_stone; do
+for arch in inferred ripple brent_kung kogge_stone sklansky han_carlson carry_select carry_skip; do
     veryl synth --quiet --top "bench_add_${arch}_16" --format json > "target/smoke/${arch}.json"
 done
 veryl synth --quiet --top bench_compressor_3_2 --format json > target/smoke/compressor_3_2.json

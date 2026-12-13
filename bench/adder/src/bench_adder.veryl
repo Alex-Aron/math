@@ -48,6 +48,46 @@ module bench_add_kogge_stone_16 (
     inst dut: adder::<math::add_kogge_stone, 16> ( a, b, cin, sum, cout );
 }
 
+module bench_add_sklansky_16 (
+    a   : input  logic<16>,
+    b   : input  logic<16>,
+    cin : input  logic    ,
+    sum : output logic<16>,
+    cout: output logic    ,
+) {
+    inst dut: adder::<math::add_sklansky, 16> ( a, b, cin, sum, cout );
+}
+
+module bench_add_han_carlson_16 (
+    a   : input  logic<16>,
+    b   : input  logic<16>,
+    cin : input  logic    ,
+    sum : output logic<16>,
+    cout: output logic    ,
+) {
+    inst dut: adder::<math::add_han_carlson, 16> ( a, b, cin, sum, cout );
+}
+
+module bench_add_carry_select_16 (
+    a   : input  logic<16>,
+    b   : input  logic<16>,
+    cin : input  logic    ,
+    sum : output logic<16>,
+    cout: output logic    ,
+) {
+    inst dut: adder::<math::add_carry_select, 16> ( a, b, cin, sum, cout );
+}
+
+module bench_add_carry_skip_16 (
+    a   : input  logic<16>,
+    b   : input  logic<16>,
+    cin : input  logic    ,
+    sum : output logic<16>,
+    cout: output logic    ,
+) {
+    inst dut: adder::<math::add_carry_skip, 16> ( a, b, cin, sum, cout );
+}
+
 module bench_compressor_3_2 (
     a    : input  logic,
     b    : input  logic,

@@ -2,8 +2,10 @@
 ///
 /// With reset inactive, sampling i_valid at edge n makes p and o_valid
 /// available for a downstream capture at edge n + LATENCY. LATENCY is at
-/// least one. Active-high synchronous reset clears pending valid transactions.
-/// p is meaningful while o_valid is high. There is no backpressure.
+/// least one. Reset clears pending valid transactions according to `[build].reset_type`.
+/// When using o_valid, capture p while o_valid is high. A continuous stream
+/// may omit both valid ports and track the pipeline fill by counting clocks
+/// from the first sample after reset. There is no backpressure.
 /// Operand widths and signed flags follow comb_multiplier.
 pub proto module pipe_multiplier #(
     param A_WIDTH : u32   = 16   ,
@@ -12,11 +14,18 @@ pub proto module pipe_multiplier #(
     param B_SIGNED: bbool = false,
     param LATENCY : u32   = 1    ,
 ) (
-    clk    : input  clock                             ,
-    rst    : input  reset_sync_high                   ,
-    i_valid: input  logic                             ,
-    a      : input  logic          <A_WIDTH>          ,
-    b      : input  logic          <B_WIDTH>          ,
-    o_valid: output logic                             ,
-    p      : output logic          <A_WIDTH + B_WIDTH>,
+    /// Sampling clock.
+    clk: input clock,
+    /// Reset signal governed by [build].reset_type.
+    rst: input reset,
+    /// Input valid qualifier for a and b. Defaults high for a continuous stream.
+    i_valid: input logic = 1'b1,
+    /// First factor operand (two's complement when A_SIGNED is true).
+    a: input logic<A_WIDTH>,
+    /// Second factor operand (two's complement when B_SIGNED is true).
+    b: input logic<B_WIDTH>,
+    /// Output valid indicator asserted LATENCY cycles after an accepted input. May be omitted.
+    o_valid: output logic = _,
+    /// Full-width exact product of the operands sampled LATENCY cycles earlier.
+    p: output logic<A_WIDTH + B_WIDTH>,
 );

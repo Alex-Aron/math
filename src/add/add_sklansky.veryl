@@ -1,0 +1,59 @@
+/// Combinational unsigned adder with a Sklansky parallel-prefix network.
+///
+/// `WIDTH` is at least one. `sum` and `cout` hold the low `WIDTH` bits
+/// and unsigned carry-out of `a + b + cin`, respectively.
+///
+/// Each stage broadcasts the prefix from the lower half of a group to all
+/// columns in its upper half. This gives logarithmic depth with increasing
+/// fanout at the larger group boundaries.
+///
+/// ## Tradeoffs
+///
+/// Matches the minimum prefix depth (`$clog2(WIDTH)` levels for `WIDTH >= 2`)
+/// of `add_kogge_stone` while using roughly half as many prefix cells and
+/// simpler wiring. Trades bounded fanout for high capacitive fanout (`O(WIDTH)`
+/// on upper block boundaries), which can degrade physical delay without buffer
+/// insertion compared with `add_kogge_stone` and `add_brent_kung`.
+pub module add_sklansky for comb_adder #(
+    param WIDTH: u32 = 16,
+) (
+    /// First unsigned addend.
+    a: input logic<WIDTH>,
+    /// Second unsigned addend.
+    b: input logic<WIDTH>,
+    /// Carry-in bit.
+    cin: input logic,
+    /// Low WIDTH sum bits of a + b + cin.
+    sum: output logic<WIDTH>,
+    /// Unsigned carry-out bit (bit WIDTH of a + b + cin).
+    cout: output logic,
+) {
+    const LEVELS         : u32                       = if WIDTH >= 2 ? $clog2(WIDTH) : 0;
+    let   bit_propagate  : logic<WIDTH>              = a ^ b;
+    var   group_propagate: logic<WIDTH> [LEVELS + 1];
+    var   group_generate : logic<WIDTH> [LEVELS + 1];
+
+    // Fold cin into bit zero so the final prefixes include it.
+    assign group_propagate[0] = bit_propagate;
+    assign group_generate[0]  = (a & b) | (bit_propagate & (cin as WIDTH));
+
+    for level in 0..LEVELS :prefix_level {
+        const HALF_SPAN         : u32          = 1 << level;
+        let   previous_propagate: logic<WIDTH> = group_propagate[level];
+        let   previous_generate : logic<WIDTH> = group_generate[level];
+        for i in 0..WIDTH :column {
+            if (i & HALF_SPAN) != 0 :combine {
+                const LOWER_END: u32 = i - (i % HALF_SPAN) - 1;
+                assign group_propagate[level + 1][i] = previous_propagate[i] & previous_propagate[LOWER_END];
+                assign group_generate[level + 1][i]  = previous_generate[i]
+                    | (previous_propagate[i] & previous_generate[LOWER_END]);
+            } else {
+                assign group_propagate[level + 1][i] = previous_propagate[i];
+                assign group_generate[level + 1][i]  = previous_generate[i];
+            }
+        }
+    }
+
+    assign sum  = bit_propagate ^ ((group_generate[LEVELS] << 1) | (cin as WIDTH));
+    assign cout = group_generate[LEVELS][WIDTH - 1];
+}

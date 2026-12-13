@@ -11,10 +11,15 @@
 /// inline gate equations (two XORs and two-level carry logic) for minimal
 /// per-bit area and zero submodule overhead.
 pub module compressor_3_2 (
-    a    : input  logic,
-    b    : input  logic,
-    c    : input  logic,
-    sum  : output logic,
+    /// First input bit.
+    a: input logic,
+    /// Second input bit.
+    b: input logic,
+    /// Third input bit.
+    c: input logic,
+    /// Output sum bit with weight 1 (a ^ b ^ c).
+    sum: output logic,
+    /// Output carry bit with weight 2 ((a & b) | ((a ^ b) & c)).
     carry: output logic,
 ) {
     let propagate: logic = a ^ b;

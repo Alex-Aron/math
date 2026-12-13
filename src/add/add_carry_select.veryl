@@ -1,0 +1,74 @@
+/// Combinational unsigned carry-select adder with four-bit blocks.
+///
+/// `WIDTH` is at least one. `sum` and `cout` hold the low `WIDTH` bits
+/// and unsigned carry-out of `a + b + cin`, respectively.
+/// Each block above the least-significant one precomputes both carry cases.
+/// The actual incoming carry selects the result. The final block may be shorter.
+///
+/// ## Tradeoffs
+///
+/// Reduces carry-chain critical path across wide adders compared with
+/// `add_ripple` by collapsing each upper 4-bit block to one carry-select MUX
+/// step (`O(WIDTH / 4)` MUX delay after the initial 4-bit ripple). Costs
+/// roughly twice the adder area and power for upper blocks due to duplicated
+/// zero/one carry evaluations, and avoids long prefix routing wires.
+pub module add_carry_select for comb_adder #(
+    param WIDTH: u32 = 16,
+) (
+    /// First unsigned addend.
+    a: input logic<WIDTH>,
+    /// Second unsigned addend.
+    b: input logic<WIDTH>,
+    /// Carry-in bit.
+    cin: input logic,
+    /// Low WIDTH sum bits of a + b + cin.
+    sum: output logic<WIDTH>,
+    /// Unsigned carry-out bit (bit WIDTH of a + b + cin).
+    cout: output logic,
+) {
+    const BLOCK_WIDTH: u32               = 4;
+    const BLOCKS     : u32               = WIDTH / BLOCK_WIDTH + (if WIDTH % BLOCK_WIDTH != 0 ? 1 : 0);
+    var   block_carry: logic<BLOCKS + 1>;
+
+    assign block_carry[0] = cin;
+    for i in 0..BLOCKS :block_slice {
+        const LOW      : u32         = i * BLOCK_WIDTH;
+        const REMAINING: u32         = WIDTH - LOW;
+        const SIZE     : u32         = if REMAINING <: BLOCK_WIDTH ? REMAINING : BLOCK_WIDTH;
+        const HIGH     : u32         = LOW + SIZE - 1;
+        let   carry_in : logic       = block_carry[i];
+        let   base_cin : logic       = if i == 0 ? carry_in : 1'b0;
+        var   base_sum : logic<SIZE>;
+        var   base_cout: logic      ;
+        inst base: add_ripple #(
+            WIDTH: SIZE,
+        ) (
+            a   : a[HIGH:LOW],
+            b   : b[HIGH:LOW],
+            cin : base_cin   ,
+            sum : base_sum   ,
+            cout: base_cout  ,
+        );
+
+        if i == 0 :first_block {
+            assign sum[HIGH:LOW]      = base_sum;
+            assign block_carry[i + 1] = base_cout;
+        } else {
+            var one_sum : logic<SIZE>;
+            var one_cout: logic      ;
+            inst plus_one: add_ripple #(
+                WIDTH: SIZE,
+            ) (
+                a   : a[HIGH:LOW],
+                b   : b[HIGH:LOW],
+                cin : 1'b1       ,
+                sum : one_sum    ,
+                cout: one_cout   ,
+            );
+
+            assign sum[HIGH:LOW]      = if carry_in ? one_sum : base_sum;
+            assign block_carry[i + 1] = if carry_in ? one_cout : base_cout;
+        }
+    }
+    assign cout = block_carry[BLOCKS];
+}

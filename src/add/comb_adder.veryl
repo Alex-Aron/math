@@ -6,9 +6,14 @@
 pub proto module comb_adder #(
     param WIDTH: u32 = 16,
 ) (
-    a   : input  logic<WIDTH>,
-    b   : input  logic<WIDTH>,
-    cin : input  logic       ,
-    sum : output logic<WIDTH>,
-    cout: output logic       ,
+    /// First unsigned addend.
+    a: input logic<WIDTH>,
+    /// Second unsigned addend.
+    b: input logic<WIDTH>,
+    /// Carry-in bit.
+    cin: input logic,
+    /// Low WIDTH sum bits of a + b + cin.
+    sum: output logic<WIDTH>,
+    /// Unsigned carry-out bit (bit WIDTH of a + b + cin).
+    cout: output logic,
 );

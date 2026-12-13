@@ -20,7 +20,7 @@ Do not sacrifice correctness for a better synthesis estimate. Do not claim that 
 
 ### Current library
 
-- `comb_adder` defines the common interface for `add_inferred`, `add_ripple`, `add_brent_kung`, and `add_kogge_stone`.
+- `comb_adder` defines the common interface for `add_inferred`, `add_ripple`, `add_brent_kung`, `add_kogge_stone`, `add_sklansky`, `add_han_carlson`, `add_carry_select`, and `add_carry_skip`.
 - `compressor_3_2` is the public one-bit compressor and can also be used as a full adder.
 - `mul_comb` selects `mul_inferred`, `mul_array`, `mul_wallace`, or `mul_dadda`. All four support independent widths and all four signedness combinations.
 - `mul_pipe` selects `mul_pipe_inferred` for fixed-latency throughput of one input per cycle. `mul_iter` selects `mul_iter_shift_add` for ready/valid shift-and-add multiplication.
@@ -79,6 +79,7 @@ math/
       pipe/        # Fixed-latency prototype, wrapper, and registered baseline
       iter/        # Ready/valid prototype, wrapper, and iterative shift-and-add
   examples/        # Native tests discovered by the root project
+  scripts/         # Local API documentation build
   bench/
     adder/         # Independent adder synthesis project
     mul/           # Independent multiplier synthesis project
@@ -111,7 +112,9 @@ All three multiplier contracts share these operand parameters and ports.
 
 The product is interpreted as signed if either operand is signed, and unsigned otherwise. Inferred mixed-sign arithmetic explicitly zero-extends unsigned operands and sign-extends signed operands. The structural array and trees invert negative-weight radix-2 digits and add a width-limited correction. All variants retain exactly the specified product width.
 
-`comb_multiplier` is the prototype for `mul_comb`. `pipe_multiplier` adds `clk`, synchronous active-high `rst`, `i_valid`, `o_valid`, and `LATENCY >= 1`. A pipeline accepts one input per cycle and an input sampled at edge `n` can be captured downstream at edge `n + LATENCY`. `iter_multiplier` also exposes `i_ready` and `o_ready`. The shift-and-add implementation computes one multiplier bit per cycle, holds a pending result under backpressure, and has a minimum interval of `B_WIDTH + 2` cycles between input transfers.
+`comb_multiplier` is the prototype for `mul_comb`. `pipe_multiplier` adds `clk`, `rst` (`reset`), `i_valid`, `o_valid`, and `LATENCY >= 1`. A pipeline accepts one input per cycle and an input sampled at edge `n` can be captured downstream at edge `n + LATENCY`. `iter_multiplier` also exposes `i_ready` and `o_ready`. The shift-and-add implementation computes one multiplier bit per cycle, holds a pending result under backpressure, and has a minimum interval of `B_WIDTH + 2` cycles between input transfers.
+
+The fixed-latency pipeline defaults `i_valid` high and allows `o_valid` to be omitted. A continuous-stream caller that omits `o_valid` tracks the pipe fill after reset and captures the first sample at the documented latency.
 
 Separate these architecture dimensions when useful:
 
@@ -184,6 +187,8 @@ veryl build
 veryl doc
 ```
 
+Use `python3 scripts/build_docs.py` to generate the local API site with grouped module navigation.
+
 Run the relevant commands after implementing a component. At minimum, format, analyze, and test changed RTL; build when changing synthesizable/public modules. Generate documentation when changing public interfaces. Avoid broad formatting churn in files unrelated to the task.
 
 For synthesis-enabled changes, use an explicit benchmark top with all parameters bound. An example from the repository root is:
@@ -218,7 +223,7 @@ Use the current library inventory above to distinguish implemented modules from 
 | Phase | Deliverables |
 | --- | --- |
 | 0 — Foundation | Configuration, README, tests, and arithmetic contracts are in place. The initial registry release is pending. |
-| 1 — Primitives and adders | Four combinational adders and a 3:2 compressor are implemented. Future candidates include carry-lookahead, Sklansky, carry-select, and Han–Carlson. |
+| 1 — Primitives and adders | Eight combinational adders and a 3:2 compressor are implemented. A grouped carry-lookahead adder remains a candidate. |
 | 2 — Multipliers | The signed and mixed-sign combinational, registered pipeline, and shift-and-add variants are implemented. Future work includes radix-4 Booth, reusable final adders, and pipelines that split multiplier logic across stages. |
 | 3 — PPA | Separate adder and multiplier smoke projects are in place. Future work includes reproducible width and signedness sweeps and versioned comparisons. |
 | 4 — Integer/DSP | Restoring/non-restoring division, multi-operand reduction, MAC, dot product, square, integer square root, CLZ, popcount, shifter, fixed-point rounding/saturation |
