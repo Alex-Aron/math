@@ -144,11 +144,3 @@ The array had the lowest estimated area and power. Wallace and Dadda had shorter
 | `mul_iter_shift_add` | 10 | 45 | 2748.75 | 0.83 | 146.711 |
 
 Delay is the estimated critical path within a clock cycle. The reported power assumes the same clock and activity for both implementations. Energy per multiplication also depends on the transaction rate and workload.
-
-## Publishing
-
-The package manifest is the root `Veryl.toml`. Production RTL lives under `src/` and intentional public symbols use `pub` and `///` documentation comments. Veryl discovers the native tests in root `examples/`. Each benchmark is a separate project with a local path dependency on `math`. [Directory layout](https://doc.veryl-lang.org/book/06_development_environment/04_directory_layout.html) · [Visibility](https://doc.veryl-lang.org/book/05_language_reference/11_visibility.html)
-
-1. Set `[project].repository` to the public Git URL. Add the chosen license as an SPDX expression in `[project].license` and include its license text in the repository. [Project metadata](https://doc.veryl-lang.org/book/06_development_environment/01_project_configuration.html)
-2. Commit the release source and run `veryl publish` from the library root. It records the manifest version and Git revision in `Veryl.pub`. Commit that file and push the release and metadata to the repository’s default branch. [Publish workflow](https://doc.veryl-lang.org/book/06_development_environment/03_publish_project.html)
-3. Opt in to the registry with `veryl register` if registration was skipped during publish. The registry indexes the repository and generates API documentation. Consumers depend on the Git repository using `math = { git = "<repository URL>", version = "0.1.0" }`. [Registry workflow](https://github.com/veryl-lang/registry) · [Dependency syntax](https://doc.veryl-lang.org/book/06_development_environment/02_dependencies.html)
