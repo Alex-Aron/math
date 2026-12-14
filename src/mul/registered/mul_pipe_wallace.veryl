@@ -1,0 +1,162 @@
+/// Fixed-latency radix-2 multiplier with registers inside the Wallace tree.
+///
+/// Operand widths are positive. Signedness and full A_WIDTH + B_WIDTH bit
+/// product follow pipe_multiplier. LATENCY >= 1. An input sampled at edge n
+/// is available for capture at n + LATENCY. Reset clears validity. One
+/// input is accepted per cycle and the pipeline has no backpressure.
+///
+/// The combinational steps are the carry-save levels and final addition.
+/// Registers divide these steps into groups that differ by at most one
+/// step. Excess stages delay the complete product. A single stage reduces
+/// all rows and registers the output, as with an output-registered design.
+/// Intermediate stages store only potentially variable columns of each row.
+pub module mul_pipe_wallace for pipe_multiplier #(
+    param A_WIDTH : u32   = 16   ,
+    param B_WIDTH : u32   = 16   ,
+    param A_SIGNED: bbool = false,
+    param B_SIGNED: bbool = false,
+    param LATENCY : u32   = 1    ,
+) (
+    clk    : input  clock                          ,
+    rst    : input  reset                          ,
+    i_valid: input  logic                    = 1'b1,
+    a      : input  logic<A_WIDTH>                 ,
+    b      : input  logic<B_WIDTH>                 ,
+    o_valid: output logic                    = _   ,
+    p      : output logic<A_WIDTH + B_WIDTH>       ,
+) {
+    const P_WIDTH    : u32 = A_WIDTH + B_WIDTH;
+    const INPUT_ROWS : u32 = B_WIDTH + (if A_SIGNED || B_SIGNED ? 1 : 0);
+    const ROWS       : u32 = if INPUT_ROWS >= 2 ? INPUT_ROWS : 2;
+    const LEVELS     : u32 = wallace_tree_pkg::levels_to_two(ROWS);
+    const STEPS      : u32 = LEVELS + 1;
+    const ACTIVE     : u32 = if LATENCY <= STEPS ? LATENCY : STEPS;
+    const OUTPUT_REGS: u32 = 1 + LATENCY - ACTIVE;
+
+    // Track the columns that can be one, and those that are always one.
+    // Only the correction row can supply a constant one. A compressor can
+    // pass it through its sum, but can never generate a constant-one carry.
+    const POSSIBLE: u32                   = 0;
+    const FIXED   : u32                   = 1;
+    type row_plan = bit<2, ROWS, P_WIDTH>;
+
+    function plan_rows (
+        levels: input u32,
+    ) -> row_plan {
+        var plan: row_plan;
+        for row in 0..ROWS {
+            plan[POSSIBLE][row] = if row <: B_WIDTH ? (('1 as A_WIDTH) as P_WIDTH) << row : '0;
+            plan[FIXED][row]    = '0;
+        }
+        if A_SIGNED || B_SIGNED {
+            for column in 0..P_WIDTH {
+                let set_bit                         : bbool = mul_radix2_weights::correction_bit(
+                    column,
+                    A_WIDTH,
+                    B_WIDTH,
+                    A_SIGNED,
+                    B_SIGNED,
+                );
+                plan[POSSIBLE][ROWS - 1][column] = set_bit;
+                plan[FIXED][ROWS - 1][column]    = set_bit;
+            }
+        }
+        var count: u32;
+        count = ROWS;
+        for _level in 0..levels {
+            let groups: u32 = count / 3;
+            // Mirror wallace_level. Each triple is read before its slots are reused.
+            for group in 0..groups {
+                let x                            : bit<P_WIDTH> = plan[POSSIBLE][3 * group];
+                let y                            : bit<P_WIDTH> = plan[POSSIBLE][3 * group + 1];
+                let z                            : bit<P_WIDTH> = plan[POSSIBLE][3 * group + 2];
+                let ones                         : bit<P_WIDTH> = plan[FIXED][3 * group] | plan[FIXED][3 * group + 1]
+                    | plan[FIXED][3 * group + 2];
+                let pairs                        : bit<P_WIDTH> = (x & y) | (x & z) | (y & z);
+                plan[POSSIBLE][2 * group]     = x | y | z;
+                plan[FIXED][2 * group]        = ones & ~pairs;
+                plan[POSSIBLE][2 * group + 1] = pairs << 1;
+                plan[FIXED][2 * group + 1]    = '0;
+            }
+            for row in 2 * groups..(count - groups) {
+                plan[POSSIBLE][row] = plan[POSSIBLE][row + groups];
+                plan[FIXED][row]    = plan[FIXED][row + groups];
+            }
+            count = count - groups;
+        }
+        return plan;
+    }
+
+    var partials  : logic<A_WIDTH> [B_WIDTH];
+    var correction: logic<P_WIDTH>          ;
+    inst digits: mul_radix2 #( A_WIDTH, B_WIDTH, A_SIGNED, B_SIGNED ) ( a, b, partials, correction );
+
+    var rows: logic<P_WIDTH> [LEVELS + 1, ROWS];
+    for row in 0..ROWS :partial_row {
+        if row <: B_WIDTH :operand_row {
+            let partial: logic<A_WIDTH> = partials[row];
+            assign rows[0][row] = (partial as P_WIDTH) << row;
+        } else if row <: INPUT_ROWS {
+            assign rows[0][row] = correction;
+        } else {
+            assign rows[0][row] = '0;
+        }
+    }
+
+    for level in 0..LEVELS :reduce {
+        const BEFORE      : u32                     = wallace_tree_pkg::rows_after(ROWS, level);
+        const AFTER       : u32                     = BEFORE - BEFORE / 3;
+        const REGISTER    : bbool                   = ((level + 1) * ACTIVE) / STEPS != (level * ACTIVE) / STEPS;
+        var   level_input : logic<P_WIDTH> [BEFORE];
+        var   level_output: logic<P_WIDTH> [AFTER] ;
+        for row in 0..BEFORE :read_row {
+            assign level_input[row] = rows[level][row];
+        }
+        inst reduce_rows: wallace_level #(
+            WIDTH: P_WIDTH,
+            ROWS : BEFORE ,
+        ) (
+            i_rows: level_input ,
+            o_rows: level_output,
+        );
+        const PLAN: row_plan = plan_rows(if REGISTER ? level + 1 : 0);
+        for row in 0..ROWS :write_row {
+            if row >= AFTER :empty {
+                assign rows[level + 1][row] = '0;
+            } else if REGISTER {
+                for column in 0..P_WIDTH :digit {
+                    if PLAN[POSSIBLE][row][column] && !PLAN[FIXED][row][column] :live {
+                        var stored: logic;
+                        always_ff (clk) {
+                            stored = level_output[row][column];
+                        }
+                        assign rows[level + 1][row][column] = stored;
+                    } else {
+                        assign rows[level + 1][row][column] = PLAN[FIXED][row][column];
+                    }
+                }
+            } else {
+                assign rows[level + 1][row] = level_output[row];
+            }
+        }
+    }
+
+    var products: logic<P_WIDTH> [OUTPUT_REGS];
+    always_ff (clk) {
+        products[0] = rows[LEVELS][0] + rows[LEVELS][1];
+        for stage in 1..OUTPUT_REGS {
+            products[stage] = products[stage - 1];
+        }
+    }
+    assign p = products[OUTPUT_REGS - 1];
+
+    var valid: logic<LATENCY>;
+    always_ff (clk, rst) {
+        if_reset {
+            valid = '0;
+        } else {
+            valid = (valid << 1) | (i_valid as LATENCY);
+        }
+    }
+    assign o_valid = valid[LATENCY - 1];
+}

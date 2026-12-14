@@ -66,6 +66,14 @@ module bench_mul_dadda_8 (
     inst dut: comb_mul::<math::mul_dadda, 8, 8> ( a, b, p );
 }
 
+module bench_mul_booth4_8 (
+    a: input  logic<8> ,
+    b: input  logic<8> ,
+    p: output logic<16>,
+) {
+    inst dut: comb_mul::<math::mul_booth4, 8, 8> ( a, b, p );
+}
+
 module bench_mul_pipe_inferred_8 (
     clk    : input  clock    ,
     rst    : input  reset    ,
@@ -76,6 +84,43 @@ module bench_mul_pipe_inferred_8 (
     p      : output logic<16>,
 ) {
     inst dut: pipe_mul::<math::mul_pipe_inferred, 8, 8> #( LATENCY: 2 ) ( clk, rst, i_valid, a, b, o_valid, p );
+}
+
+module bench_mul_registered_wallace_8 (
+    clk    : input  clock    ,
+    rst    : input  reset    ,
+    i_valid: input  logic    ,
+    a      : input  logic<8> ,
+    b      : input  logic<8> ,
+    o_valid: output logic    ,
+    p      : output logic<16>,
+) {
+    inst dut: math::mul_registered #(
+        A_WIDTH: 8                               ,
+        B_WIDTH: 8                               ,
+        LATENCY: 2                               ,
+        KIND   : math::mul_pkg::mul_kind::WALLACE,
+    ) (
+        clk      ,
+        rst      ,
+        i_valid  ,
+        a        ,
+        b        ,
+        o_valid  ,
+        p        ,
+    );
+}
+
+module bench_mul_pipe_wallace_8 (
+    clk    : input  clock    ,
+    rst    : input  reset    ,
+    i_valid: input  logic    ,
+    a      : input  logic<8> ,
+    b      : input  logic<8> ,
+    o_valid: output logic    ,
+    p      : output logic<16>,
+) {
+    inst dut: pipe_mul::<math::mul_pipe_wallace, 8, 8> #( LATENCY: 2 ) ( clk, rst, i_valid, a, b, o_valid, p );
 }
 
 module bench_mul_iter_shift_add_8 (

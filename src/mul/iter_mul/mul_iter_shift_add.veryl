@@ -6,9 +6,9 @@
 /// initiation interval is B_WIDTH + 2. Output data and valid hold under
 /// backpressure. Reset discards the transaction according to `[build].reset_type`.
 ///
-/// Each compute cycle updates a full-width accumulator with an addition or
-/// subtraction. Placing the narrower operand on `b` reduces the number of
-/// compute cycles.
+/// Each cycle adds or subtracts in the upper part of a combined multiplier
+/// and product register, then shifts right. The adder is A_WIDTH + 1 bits.
+/// Placing the narrower operand on `b` reduces the number of compute cycles.
 ///
 /// ## Timing example
 ///
@@ -63,21 +63,39 @@ pub module mul_iter_shift_add for iter_multiplier #(
     /// Full-width exact product (a * b), valid while o_valid is asserted.
     p: output logic<A_WIDTH + B_WIDTH>,
 ) {
-    const P_WIDTH     : u32                = A_WIDTH + B_WIDTH;
-    const COUNT_WIDTH : u32                = if B_WIDTH >= 2 ? $clog2(B_WIDTH) : 1;
+    const P_WIDTH    : u32 = A_WIDTH + B_WIDTH;
+    const COUNT_WIDTH: u32 = $clog2(B_WIDTH) + 1;
+    // Count down from B_WIDTH - 2 so the high bit marks the last digit.
+    // A one-bit multiplier starts on that digit.
+    const START       : logic<COUNT_WIDTH> = if B_WIDTH == 1 ? '1 : (B_WIDTH - 2) as COUNT_WIDTH;
     var   count       : logic<COUNT_WIDTH>;
     var   busy        : logic             ;
     var   result_valid: logic             ;
-    var   multiplicand: logic<P_WIDTH>    ;
-    var   multiplier  : logic<B_WIDTH>    ;
-    var   accumulator : logic<P_WIDTH>    ;
+    var   multiplicand: logic<A_WIDTH>    ;
+    var   product     : logic<P_WIDTH>    ;
 
-    let last  : logic          = count == ((B_WIDTH - 1) as COUNT_WIDTH);
-    let a_sign: logic          = if A_SIGNED ? a[msb] : 0;
-    let addend: logic<P_WIDTH> = if multiplier[0] ? multiplicand : '0;
+    // Until the final step the processed multiplier digits have positive
+    // weights, so the upper part has the same signedness as a. Keep the
+    // extra carry/sign bit through the shift, including on the last subtract.
+    let last    : logic              = count[msb];
+    let subtract: logic              = B_SIGNED && last;
+    let upper   : logic<A_WIDTH + 1> = {A_SIGNED && product[msb], product[msb:B_WIDTH]};
+    let extended: logic<A_WIDTH + 1> = {A_SIGNED && multiplicand[msb], multiplicand};
+    let addend  : logic<A_WIDTH + 1> = if product[0] ? extended : '0;
+    var sum     : logic<A_WIDTH + 1>;
+    inst accumulate: add_inferred #(
+        WIDTH: A_WIDTH + 1,
+    ) (
+        a   : upper                                 ,
+        b   : addend ^ {subtract repeat A_WIDTH + 1},
+        cin : subtract                              ,
+        sum                                         ,
+        cout: _                                     ,
+    );
+    let combined: logic<P_WIDTH + 1> = {sum, product[B_WIDTH - 1:0]};
     assign o_ready = !busy && !result_valid;
     assign o_valid = result_valid;
-    assign p       = accumulator;
+    assign p       = product;
 
     always_ff (clk, rst) {
         if_reset {
@@ -85,29 +103,25 @@ pub module mul_iter_shift_add for iter_multiplier #(
             busy         = 0;
             result_valid = 0;
             multiplicand = '0;
-            multiplier   = '0;
-            accumulator  = '0;
+            product      = '0;
         } else if busy {
-            // The last multiplier bit has negative weight for signed b.
-            accumulator  = if B_SIGNED && last ? accumulator - addend : accumulator + addend;
-            multiplicand = multiplicand << 1;
-            multiplier   = multiplier >> 1;
+            // Each consumed multiplier bit frees one slot for a product bit.
+            product = combined[msb:1];
             if last {
                 busy         = 0;
                 result_valid = 1;
             } else {
-                count = count + 1;
+                count = count - 1;
             }
         } else if result_valid {
             if i_ready {
                 result_valid = 0;
             }
         } else if i_valid {
-            count        = '0;
+            count        = START;
             busy         = 1;
-            multiplicand = {a_sign repeat B_WIDTH, a};
-            multiplier   = b;
-            accumulator  = '0;
+            multiplicand = a;
+            product      = b as P_WIDTH;
         }
     }
 }

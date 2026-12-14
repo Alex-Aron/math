@@ -1,0 +1,9 @@
+/// Rounding policies for fixed-point rescaling.
+pub package fixed_pkg {
+    /// Rounding direction before output range handling.
+    enum round_kind: bit<2> {
+        TRUNCATE,
+        FLOOR,
+        NEAREST_EVEN,
+    }
+}

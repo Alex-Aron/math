@@ -1,0 +1,361 @@
+#[test(test_fixed_rescale)]
+module test_fixed_rescale {
+    const COUNT: u32                           = 3;
+    const MODES: fixed_pkg::round_kind [COUNT] = '{
+        fixed_pkg::round_kind::TRUNCATE, fixed_pkg::round_kind::FLOOR, fixed_pkg::round_kind::NEAREST_EVEN,
+    };
+    inst clk: $tb::clock_gen;
+    var value            : logic<5>           ;
+    var saturated        : logic<3> [4, COUNT];
+    var wrapped          : logic<3> [4, COUNT];
+    var saturate_overflow: logic    [4, COUNT];
+    var wrap_overflow    : logic    [4, COUNT];
+    var upscaled         : logic<8>           ;
+    var upscale_overflow : logic              ;
+    var same_scale       : logic<5>           ;
+    var same_overflow    : logic              ;
+    var one_bit          : logic              ;
+    var one_overflow     : logic              ;
+    var fraction         : logic<2>           ;
+    var fraction_overflow: logic              ;
+    var narrow           : logic<4>           ;
+    var narrow_overflow  : logic              ;
+
+    inst halve: fixed_rescale #(
+        I_WIDTH : 5   ,
+        O_WIDTH : 1   ,
+        I_FRAC  : 1   ,
+        O_FRAC  : 0   ,
+        I_SIGNED: true,
+        O_SIGNED: true,
+    ) (
+        i_value   : value       ,
+        o_result  : one_bit     ,
+        o_overflow: one_overflow,
+    );
+    inst all_fraction: fixed_rescale #(
+        I_WIDTH : 5   ,
+        O_WIDTH : 2   ,
+        I_FRAC  : 5   ,
+        O_FRAC  : 0   ,
+        I_SIGNED: true,
+        O_SIGNED: true,
+    ) (
+        i_value   : value            ,
+        o_result  : fraction         ,
+        o_overflow: fraction_overflow,
+    );
+    inst narrow_upscale: fixed_rescale #(
+        I_WIDTH : 5   ,
+        O_WIDTH : 4   ,
+        I_FRAC  : 0   ,
+        O_FRAC  : 1   ,
+        I_SIGNED: true,
+        O_SIGNED: true,
+    ) (
+        i_value   : value          ,
+        o_result  : narrow         ,
+        o_overflow: narrow_overflow,
+    );
+
+    for signs in 0..4 :signedness {
+        for mode in 0..COUNT :rounding {
+            inst clamp: fixed_rescale #(
+                I_WIDTH : 5             ,
+                O_WIDTH : 3             ,
+                I_FRAC  : 3             ,
+                O_FRAC  : 1             ,
+                I_SIGNED: signs >= 2,
+                O_SIGNED: signs % 2 != 0,
+                ROUND   : MODES[mode]   ,
+            ) (
+                i_value   : value                         ,
+                o_result  : saturated[signs][mode]        ,
+                o_overflow: saturate_overflow[signs][mode],
+            );
+            inst wrap: fixed_rescale #(
+                I_WIDTH : 5             ,
+                O_WIDTH : 3             ,
+                I_FRAC  : 3             ,
+                O_FRAC  : 1             ,
+                I_SIGNED: signs >= 2,
+                O_SIGNED: signs % 2 != 0,
+                ROUND   : MODES[mode]   ,
+                SATURATE: false         ,
+            ) (
+                i_value   : value                     ,
+                o_result  : wrapped[signs][mode]      ,
+                o_overflow: wrap_overflow[signs][mode],
+            );
+        }
+    }
+    inst upscale: fixed_rescale #(
+        I_WIDTH : 5   ,
+        O_WIDTH : 8   ,
+        I_FRAC  : 0   ,
+        O_FRAC  : 3   ,
+        I_SIGNED: true,
+        O_SIGNED: true,
+    ) (
+        i_value   : value           ,
+        o_result  : upscaled        ,
+        o_overflow: upscale_overflow,
+    );
+    inst equal_scale: fixed_rescale #(
+        I_WIDTH : 5   ,
+        O_WIDTH : 5   ,
+        I_FRAC  : 5   ,
+        O_FRAC  : 5   ,
+        I_SIGNED: true,
+        O_SIGNED: true,
+    ) (
+        i_value   : value        ,
+        o_result  : same_scale   ,
+        o_overflow: same_overflow,
+    );
+
+    initial {
+        for x in 0..32 {
+            value = x as 5;
+            clk.next();
+            for signs in 0..4 {
+                let input_value: i32 = (x as i32) - (if signs >= 2 && x >= 16 ? 32 : 0);
+                let truncated  : i32 = input_value / 4;
+                let floor      : i32 = truncated - (if input_value <: 0 && input_value % 4 != 0 ? 1 : 0);
+                let from_floor : i32 = input_value - 4 * floor;
+                let nearest    : i32 = floor + (if from_floor >: 2 || (from_floor == 2 && floor % 2 != 0) ? 1 : 0);
+                let min_value  : i32 = if signs % 2 != 0 ? -4 : 0;
+                let max_value  : i32 = if signs % 2 != 0 ? 3 : 7;
+                for mode in 0..COUNT {
+                    let rounded: i32 = if mode == 0 ? truncated : if mode == 1 ? floor : nearest;
+                    let clipped: i32 = if rounded <: min_value ?
+                        min_value
+                    : if rounded >: max_value ?
+                        max_value
+                    :
+                        rounded
+                    ;
+                    $assert(
+                        saturated[signs][mode] == (clipped as 3) && wrapped[signs][mode] == (rounded as 3)
+                            && saturate_overflow[signs][mode] == (clipped != rounded) && wrap_overflow[signs][mode]
+                            == (clipped != rounded),
+                        "fixed raw=%h signs=%d mode=%d rounded=%d clipped=%d actual=%h",
+                        value,
+                        signs,
+                        mode,
+                        rounded,
+                        clipped,
+                        saturated[signs][mode],
+                    );
+                }
+            }
+            $assert(upscaled == ((x * 8) as 8) && !upscale_overflow);
+            $assert(same_scale == value && !same_overflow);
+            let raw: i32 = (x as i32) - (if x >= 16 ? 32 : 0);
+            // Signed one-bit results represent -1 and 0. Both half-unit ties round to zero.
+            $assert(one_bit == (raw <= -2) && one_overflow == (raw <= -3 || raw >= 2), "halve raw=%d", raw);
+            // The most negative input is exactly -0.5.
+            $assert(fraction == 0 && !fraction_overflow, "all fractional raw=%d", raw);
+            let doubled: i32 = if raw <: -4 ? -8 : if raw >: 3 ? 7 : 2 * raw;
+            $assert(narrow == (doubled as 4) && narrow_overflow == (doubled != 2 * raw), "double raw=%d", raw);
+        }
+        $finish();
+    }
+}
+
+#[test(test_dsp)]
+module test_dsp {
+    inst clk: $tb::clock_gen;
+    var a                : logic<3> [5];
+    var b                : logic<2> [5];
+    var terms            : logic<3> [1];
+    var accumulator      : logic<5>    ;
+    var sum_signed       : logic<6>    ;
+    var sum_unsigned     : logic<6>    ;
+    var sum_one          : logic<3>    ;
+    var dot              : logic<8> [4];
+    var mac_result       : logic<5> [4];
+    var mac_overflow     : logic<4>    ;
+    var quantized        : logic<4>    ;
+    var quantize_overflow: logic       ;
+    var wide_acc         : logic<8>    ;
+    var wide_result      : logic<8>    ;
+    var wide_overflow    : logic       ;
+
+    inst wide_mac: mac #(
+        A_WIDTH  : 3                         ,
+        B_WIDTH  : 2                         ,
+        A_SIGNED : true                      ,
+        ACC_WIDTH: 8                         ,
+        KIND     : mul_pkg::mul_kind::WALLACE,
+    ) (
+        a         : a[0]         ,
+        b         : b[0]         ,
+        i_acc     : wide_acc     ,
+        o_acc     : wide_result  ,
+        o_overflow: wide_overflow,
+    );
+
+    inst signed_sum: sum_wallace #(
+        WIDTH : 3   ,
+        COUNT : 5   ,
+        SIGNED: true,
+    ) (
+        i_terms: a         ,
+        o_sum  : sum_signed,
+    );
+    inst unsigned_sum: sum_wallace #(
+        WIDTH: 3,
+        COUNT: 5,
+    ) (
+        i_terms: a           ,
+        o_sum  : sum_unsigned,
+    );
+    inst one: sum_wallace #(
+        WIDTH : 3   ,
+        COUNT : 1   ,
+        SIGNED: true,
+    ) (
+        i_terms: terms  ,
+        o_sum  : sum_one,
+    );
+    for signs in 0..4 :sign_case {
+        inst dot_dut: dot_product #(
+            A_WIDTH : 3                        ,
+            B_WIDTH : 2                        ,
+            COUNT   : 5                        ,
+            A_SIGNED: signs >= 2,
+            B_SIGNED: signs % 2 != 0,
+            KIND    : mul_pkg::mul_kind::BOOTH4,
+        ) (
+            a                ,
+            b                ,
+            o_sum: dot[signs],
+        );
+        inst mac_dut: mac #(
+            A_WIDTH  : 3             ,
+            B_WIDTH  : 2             ,
+            A_SIGNED : signs >= 2,
+            B_SIGNED : signs % 2 != 0,
+            ACC_WIDTH: 5             ,
+        ) (
+            a         : a[0]               ,
+            b         : b[0]               ,
+            i_acc     : accumulator        ,
+            o_acc     : mac_result[signs]  ,
+            o_overflow: mac_overflow[signs],
+        );
+    }
+    inst quantize_dot: fixed_rescale #(
+        I_WIDTH : 8   ,
+        O_WIDTH : 4   ,
+        I_FRAC  : 2   ,
+        O_FRAC  : 0   ,
+        I_SIGNED: true,
+        O_SIGNED: true,
+    ) (
+        i_value   : dot[2]           ,
+        o_result  : quantized        ,
+        o_overflow: quantize_overflow,
+    );
+
+    function signed_value (
+        x         : input i32  ,
+        range     : input i32  ,
+        signedness: input logic,
+    ) -> i32 {
+        return x - (if signedness && x >= range / 2 ? range : 0);
+    }
+
+    initial {
+        for stimulus in 0..256 {
+            for lane in 0..5 {
+                a[lane] = ((stimulus >> (lane % 3)) + lane) as 3;
+                b[lane] = ((stimulus >> ((lane + 1) % 4)) + lane) as 2;
+            }
+            terms[0]    = a[0];
+            accumulator = (stimulus >> 3) as 5;
+            wide_acc    = stimulus as 8;
+            clk.next();
+            var expected_signed  : i32;
+            var expected_unsigned: i32;
+            expected_signed   = 0;
+            expected_unsigned = 0;
+            for lane in 0..5 {
+                expected_unsigned = expected_unsigned + (a[lane] as i32);
+                expected_signed   = expected_signed + signed_value(a[lane] as i32, 8, 1);
+            }
+            $assert(
+                sum_signed == (expected_signed as 6) && sum_unsigned == (expected_unsigned as 6) && sum_one == terms[0],
+            );
+            for signs in 0..4 {
+                var expected_dot: i32;
+                expected_dot = 0;
+                for lane in 0..5 {
+                    let x           : i32 = signed_value(a[lane] as i32, 8, signs >= 2);
+                    let y           : i32 = signed_value(b[lane] as i32, 4, signs % 2 != 0);
+                    expected_dot = expected_dot + x * y;
+                }
+                let x0          : i32 = signed_value(a[0] as i32, 8, signs >= 2);
+                let y0          : i32 = signed_value(b[0] as i32, 4, signs % 2 != 0);
+                let acc         : i32 = signed_value(accumulator as i32, 32, signs != 0);
+                let expected_mac: i32 = acc + x0 * y0;
+                let upper       : i32 = if signs == 0 ? 31 : 15;
+                $assert(
+                    dot[signs] == (expected_dot as 8) && mac_result[signs] == (expected_mac as 5) && mac_overflow[signs]
+                        == (expected_mac <: -16 || expected_mac >: upper),
+                    "DSP stimulus=%d signs=%d expected dot=%d mac=%d actual dot=%h mac=%h",
+                    stimulus,
+                    signs,
+                    expected_dot,
+                    expected_mac,
+                    dot[signs],
+                    mac_result[signs],
+                );
+                if signs == 2 {
+                    let wide_sum: i32 = signed_value(wide_acc as i32, 256, 1) + x0 * y0;
+                    $assert(
+                        wide_result == (wide_sum as 8) && wide_overflow == (wide_sum <: -128 || wide_sum >: 127),
+                        "wide MAC stimulus=%d expected=%d actual=%h",
+                        stimulus,
+                        wide_sum,
+                        wide_result,
+                    );
+                    let magnitude    : i32 = if expected_dot <: 0 ? -expected_dot : expected_dot;
+                    let quotient     : i32 = magnitude / 4;
+                    let fraction     : i32 = magnitude % 4;
+                    let rounded      : i32 = quotient
+                        + (if fraction >: 2 || (fraction == 2 && quotient % 2 != 0) ? 1 : 0);
+                    let signed_result: i32 = if expected_dot <: 0 ? -rounded : rounded;
+                    let clipped      : i32 = if signed_result <: -8 ? -8 : if signed_result >: 7 ? 7 : signed_result;
+                    $assert(quantized == (clipped as 4) && quantize_overflow == (signed_result != clipped));
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(test_dot_product_lanes)]
+module test_dot_product_lanes {
+    inst clk: $tb::clock_gen;
+    var a    : logic<8>  [4];
+    var b    : logic<8>  [4];
+    var o_sum: logic<18>    ;
+    inst dut: dot_product ( a, b, o_sum );
+
+    initial {
+        for mask in 0..16 {
+            var expected: u32;
+            expected = 0;
+            for lane in 0..4 {
+                a[lane]  = if (mask & (1 << lane)) != 0 ? 8'hff : 8'h00;
+                b[lane]  = (255 - lane) as 8;
+                expected = expected + (a[lane] as u32) * (b[lane] as u32);
+            }
+            clk.next();
+            $assert(o_sum == (expected as 18), "dot mask=%h expected=%d actual=%d", mask, expected, o_sum);
+        }
+        $finish();
+    }
+}

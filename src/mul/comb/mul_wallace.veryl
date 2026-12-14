@@ -40,30 +40,7 @@ pub module mul_wallace for comb_multiplier #(
     );
     const ROWS: u32 = if PARTIAL_ROWS >= 2 ? PARTIAL_ROWS : 2;
 
-    function rows_after (
-        rounds: input u32,
-    ) -> u32 {
-        var count: u32;
-        count = ROWS;
-        for _round in 0..rounds {
-            count = count - count / 3;
-        }
-        return count;
-    }
-
-    function reduction_rounds () -> u32 {
-        var count: u32;
-        count = ROWS;
-        for round in 0..ROWS {
-            if count <= 2 {
-                return round;
-            }
-            count = count - count / 3;
-        }
-        return ROWS;
-    }
-
-    const STAGES: u32                               = reduction_rounds();
+    const STAGES: u32                               = wallace_tree_pkg::levels_to_two(ROWS);
     var   rows  : logic<P_WIDTH> [STAGES + 1, ROWS];
     for i in 0..ROWS :partial_row {
         if i <: B_WIDTH :operand_row {
@@ -77,7 +54,7 @@ pub module mul_wallace for comb_multiplier #(
 
     // Each stage compresses every available triple of rows in parallel.
     for stage in 0..STAGES :reduce {
-        const COUNT : u32 = rows_after(stage);
+        const COUNT : u32 = wallace_tree_pkg::rows_after(ROWS, stage);
         const GROUPS: u32 = COUNT / 3;
         for i in 0..GROUPS :compress {
             let x        : logic<P_WIDTH> = rows[stage][3 * i];

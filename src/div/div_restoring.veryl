@@ -1,0 +1,91 @@
+/// Radix-2 restoring divider with the arithmetic contract of iter_divider.
+///
+/// One quotient bit is computed per cycle. For acceptance at edge n,
+/// the result becomes valid after edge n + WIDTH, including on exceptions.
+/// Earliest transfer is at n + WIDTH + 1. Minimum initiation interval is
+/// WIDTH + 2 cycles. Reset flushes the in-flight or pending transaction.
+pub module div_restoring for iter_divider #(
+    param WIDTH : u32   = 16   ,
+    param SIGNED: bbool = false,
+) (
+    clk       : input  clock       ,
+    rst       : input  reset       ,
+    i_valid   : input  logic       ,
+    o_ready   : output logic       ,
+    a         : input  logic<WIDTH>,
+    b         : input  logic<WIDTH>,
+    o_valid   : output logic       ,
+    i_ready   : input  logic       ,
+    q         : output logic<WIDTH>,
+    r         : output logic<WIDTH>,
+    o_div_zero: output logic       ,
+    o_overflow: output logic       ,
+) {
+    const COUNT_WIDTH: u32                = if WIDTH >= 2 ? $clog2(WIDTH) : 1;
+    const SIGNED_MIN : logic<WIDTH>       = (1 as WIDTH) << (WIDTH - 1);
+    var   count      : logic<COUNT_WIDTH>;
+    var   busy       : logic             ;
+    var   valid      : logic             ;
+    var   quotient   : logic<WIDTH>      ;
+    var   remainder  : logic<WIDTH>      ;
+    var   divisor    : logic<WIDTH>      ;
+    var   q_negative : logic             ;
+    var   r_negative : logic             ;
+    var   div_zero   : logic             ;
+    var   overflow   : logic             ;
+
+    let a_negative: logic = SIGNED && a[msb];
+    let b_negative: logic = SIGNED && b[msb];
+    // Quotient holds the remaining dividend above the newly computed bits.
+    // Trial remainder has an extra bit before the compare and subtraction.
+    let trial           : logic<WIDTH + 1> = {remainder, quotient[msb]};
+    let divisor_extended: logic<WIDTH + 1> = {1'b0, divisor};
+    let fits            : logic            = trial >= divisor_extended;
+    let restored        : logic<WIDTH + 1> = if fits ? trial - divisor_extended : trial;
+    let zero            : logic<WIDTH>     = '0;
+
+    assign o_ready    = !busy && !valid;
+    assign o_valid    = valid;
+    assign o_div_zero = div_zero;
+    assign o_overflow = overflow;
+    assign q          = if div_zero ? '1 : if q_negative ? zero - quotient : quotient;
+    assign r          = if r_negative ? zero - remainder : remainder;
+
+    always_ff (clk, rst) {
+        if_reset {
+            count      = '0;
+            busy       = 0;
+            valid      = 0;
+            quotient   = '0;
+            remainder  = '0;
+            divisor    = '0;
+            q_negative = 0;
+            r_negative = 0;
+            div_zero   = 0;
+            overflow   = 0;
+        } else if busy {
+            quotient  = (quotient << 1) | (fits as WIDTH);
+            remainder = restored as WIDTH;
+            if count == ((WIDTH - 1) as COUNT_WIDTH) {
+                busy  = 0;
+                valid = 1;
+            } else {
+                count = count + 1;
+            }
+        } else if valid {
+            if i_ready {
+                valid = 0;
+            }
+        } else if i_valid {
+            count      = '0;
+            busy       = 1;
+            quotient   = if a_negative ? zero - a : a;
+            remainder  = '0;
+            divisor    = if b_negative ? zero - b : b;
+            q_negative = a_negative ^ b_negative;
+            r_negative = a_negative;
+            div_zero   = b == '0;
+            overflow   = SIGNED && a == SIGNED_MIN && b == '1;
+        }
+    }
+}

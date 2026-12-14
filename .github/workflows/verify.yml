@@ -1,0 +1,42 @@
+name: Verify
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  rtl:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: veryl-lang/setup-veryl@v1
+        with:
+          version: '0.23.0'
+      - uses: veryl-lang/setup-verilator@v1
+        with:
+          version: '5.054'
+      - run: veryl fmt --check
+      - run: veryl check
+      - run: veryl test --seed 42
+      - run: veryl test --4state --seed 42
+      - run: python3 -B scripts/test_bench.py
+      - name: Check benchmark projects
+        run: |
+          for project in bench/adder bench/mul; do
+            (cd "$project" && veryl fmt --check && veryl check)
+          done
+      - run: veryl build
+      - run: python3 scripts/build_docs.py
+      - run: python3 scripts/export_sv.py target/sv-export
+      - name: Test exported SystemVerilog
+        run: |
+          cd target/sv-export
+          verilator --lint-only --top-module math_mul_pipe_wallace -GA_WIDTH=64 -GB_WIDTH=64 -GLATENCY=4 "-GA_SIGNED=1'b1" "-GB_SIGNED=1'b1" -F math.f
+          verilator --binary --timing -j 2 --top-module registered_mul_tb --Mdir ../sv-smoke -F math.f ../../examples/systemverilog/registered_mul_tb.sv
+          ../sv-smoke/Vregistered_mul_tb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: math-systemverilog
+          path: target/sv-export
+          if-no-files-found: error

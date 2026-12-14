@@ -1,10 +1,11 @@
 /// Architecture selection for the combinational multiplier wrapper.
 pub package mul_pkg {
     /// Built-in implementation selected at elaboration by `full_mul`.
-    enum mul_kind: bit<2> {
+    enum mul_kind: bit<3> {
         INFERRED,
         ARRAY,
         WALLACE,
         DADDA,
+        BOOTH4,
     }
 }

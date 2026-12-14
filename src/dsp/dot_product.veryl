@@ -1,0 +1,45 @@
+/// Combinational full-precision sum of COUNT independent products.
+///
+/// A_WIDTH, B_WIDTH and COUNT are positive. A_SIGNED and B_SIGNED
+/// independently select operand interpretation for every lane. The result
+/// is signed when either flag is set. Its A_WIDTH + B_WIDTH + ceil(log2(COUNT))
+/// bits cover the sum without overflow or intermediate rounding. Use a
+/// fixed_rescale on the output to quantize once after accumulation.
+pub module dot_product #(
+    param A_WIDTH : u32               = 8                          ,
+    param B_WIDTH : u32               = 8                          ,
+    param COUNT   : u32               = 4                          ,
+    param A_SIGNED: bbool             = false                      ,
+    param B_SIGNED: bbool             = false                      ,
+    param KIND    : mul_pkg::mul_kind = mul_pkg::mul_kind::INFERRED,
+) (
+    a    : input  logic<A_WIDTH>                           [COUNT],
+    b    : input  logic<B_WIDTH>                           [COUNT],
+    o_sum: output logic<A_WIDTH + B_WIDTH + $clog2(COUNT)>        ,
+) {
+    var products: logic<A_WIDTH + B_WIDTH> [COUNT];
+    for lane in 0..COUNT :multiply {
+        // Veryl 0.23.0 synthesis drops later lanes when p drives products[lane] directly.
+        var lane_product: logic<A_WIDTH + B_WIDTH>;
+        inst impl: full_mul #(
+            A_WIDTH   ,
+            B_WIDTH   ,
+            A_SIGNED  ,
+            B_SIGNED  ,
+            KIND      ,
+        ) (
+            a: a[lane]     ,
+            b: b[lane]     ,
+            p: lane_product,
+        );
+        assign products[lane] = lane_product;
+    }
+    inst sum: sum_wallace #(
+        WIDTH : A_WIDTH + B_WIDTH,
+        COUNT                       ,
+        SIGNED: A_SIGNED || B_SIGNED,
+    ) (
+        i_terms: products,
+        o_sum            ,
+    );
+}

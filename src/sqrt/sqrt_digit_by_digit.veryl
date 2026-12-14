@@ -1,0 +1,38 @@
+/// Combinational unsigned integer square root with a radix-4 digit recurrence.
+///
+/// For WIDTH >= 1, o_root is floor(sqrt(a)) with ceil(WIDTH/2) bits.
+/// The WIDTH-bit remainder is a - o_root**2 and is less than 2*o_root + 1.
+/// Both results are exact. Each stage consumes two input bits.
+pub module sqrt_digit_by_digit #(
+    param WIDTH: u32 = 16,
+) (
+    a          : input  logic<WIDTH>          ,
+    o_root     : output logic<(WIDTH + 1) / 2>,
+    o_remainder: output logic<WIDTH>          ,
+) {
+    const DIGITS   : u32                           = (WIDTH + 1) / 2;
+    const PAD_WIDTH: u32                           = 2 * DIGITS;
+    const REM_WIDTH: u32                           = DIGITS + 1;
+    let   padded   : logic<PAD_WIDTH>              = a as PAD_WIDTH;
+    var   root     : logic<DIGITS>    [DIGITS + 1];
+    var   remainder: logic<REM_WIDTH> [DIGITS + 1];
+    assign root[0]      = '0;
+    assign remainder[0] = '0;
+    for stage in 0..DIGITS :digit {
+        const LOW: u32 = 2 * (DIGITS - stage - 1);
+        // At the start of each stage, remainder <= 2 * root < 2**(stage + 1).
+        // Only stage + 3 bits are needed after appending two more bits.
+        const BITS: u32 = stage + 3;
+        // Appending a root bit of one costs (2*root + 1)**2 - (2*root)**2.
+        let trial: logic<BITS> = {remainder[stage][stage:0], padded[LOW + 1:LOW]};
+        let cost : logic<BITS> = {root[stage][stage:0], 2'b01};
+        // Reuse the borrow from the trial subtraction to select the next digit.
+        let difference: logic<BITS + 1> = {1'b0, trial} - {1'b0, cost};
+        let take      : logic           = !difference[msb];
+        let next_rem  : logic<BITS - 1> = if take ? difference[BITS - 2:0] : trial[BITS - 2:0];
+        assign root[stage + 1]      = (root[stage] << 1) | (take as DIGITS);
+        assign remainder[stage + 1] = next_rem as REM_WIDTH;
+    }
+    assign o_root      = root[DIGITS];
+    assign o_remainder = remainder[DIGITS] as WIDTH;
+}

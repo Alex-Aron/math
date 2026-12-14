@@ -1,0 +1,93 @@
+package wallace_tree_pkg {
+    function rows_after (
+        initial_rows: input u32,
+        levels      : input u32,
+    ) -> u32 {
+        var rows: u32;
+        rows = initial_rows;
+        for _level in 0..levels {
+            rows = rows - rows / 3;
+        }
+        return rows;
+    }
+
+    function levels_to_two (
+        initial_rows: input u32,
+    ) -> u32 {
+        var rows: u32;
+        rows = initial_rows;
+        for level in 0..initial_rows {
+            if rows <= 2 {
+                return level;
+            }
+            rows = rows - rows / 3;
+        }
+        return initial_rows;
+    }
+}
+
+module wallace_level #(
+    param WIDTH: u32 = 16,
+    param ROWS : u32 = 3 ,
+) (
+    i_rows: input  logic<WIDTH> [ROWS]           ,
+    o_rows: output logic<WIDTH> [ROWS - ROWS / 3],
+) {
+    const GROUPS: u32 = ROWS / 3;
+    for group in 0..GROUPS :compress {
+        let x        : logic<WIDTH> = i_rows[3 * group];
+        let y        : logic<WIDTH> = i_rows[3 * group + 1];
+        let z        : logic<WIDTH> = i_rows[3 * group + 2];
+        let propagate: logic<WIDTH> = x ^ y;
+        assign o_rows[2 * group]     = propagate ^ z;
+        assign o_rows[2 * group + 1] = ((x & y) | (propagate & z)) << 1;
+    }
+    for row in 2 * GROUPS..(ROWS - GROUPS) :remaining {
+        assign o_rows[row] = i_rows[row + GROUPS];
+    }
+}
+
+// A modulo-width carry-save reduction shared by the public sum and Booth
+// multiplier. The final addition is the sole carry-propagating tree step.
+module wallace_tree #(
+    param WIDTH: u32 = 16,
+    param ROWS : u32 = 3 ,
+) (
+    i_rows: input  logic<WIDTH> [ROWS],
+    o_sum : output logic<WIDTH>       ,
+) {
+    const LEVELS: u32                             = wallace_tree_pkg::levels_to_two(ROWS);
+    var   rows  : logic<WIDTH> [LEVELS + 1, ROWS];
+    for row in 0..ROWS :input_row {
+        assign rows[0][row] = i_rows[row];
+    }
+    for level in 0..LEVELS :reduce {
+        const BEFORE      : u32                   = wallace_tree_pkg::rows_after(ROWS, level);
+        const AFTER       : u32                   = BEFORE - BEFORE / 3;
+        var   level_input : logic<WIDTH> [BEFORE];
+        var   level_output: logic<WIDTH> [AFTER] ;
+        for row in 0..BEFORE :read_row {
+            assign level_input[row] = rows[level][row];
+        }
+        inst reduce_rows: wallace_level #(
+            WIDTH        ,
+            ROWS : BEFORE,
+        ) (
+            i_rows: level_input ,
+            o_rows: level_output,
+        );
+        for row in 0..ROWS :write_row {
+            if row <: AFTER :live {
+                assign rows[level + 1][row] = level_output[row];
+            } else {
+                assign rows[level + 1][row] = '0;
+            }
+        }
+    }
+
+    if ROWS == 1 :single_operand {
+        assign o_sum = rows[0][0];
+    } else {
+        assign o_sum = rows[LEVELS][0] + rows[LEVELS][1];
+    }
+}

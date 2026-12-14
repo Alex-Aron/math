@@ -1,0 +1,586 @@
+module add_sub_case #(
+    param WIDTH: u32                   = 4                            ,
+    param KIND : adder_pkg::adder_kind = adder_pkg::adder_kind::RIPPLE,
+) (
+    a         : input  logic<16>,
+    b         : input  logic<16>,
+    i_cin     : input  logic    ,
+    i_subtract: input  logic    ,
+    o_result  : output logic<16>,
+    o_carry   : output logic    ,
+    o_borrow  : output logic    ,
+    o_overflow: output logic    ,
+) {
+    var result: logic<WIDTH>;
+    inst dut: add_sub #(
+        WIDTH  ,
+        KIND   ,
+    ) (
+        a         : a as WIDTH,
+        b         : b as WIDTH,
+        i_subtract            ,
+        i_cin                 ,
+        o_result  : result    ,
+        o_carry               ,
+        o_borrow              ,
+        o_overflow            ,
+    );
+    assign o_result = result as 16;
+}
+
+#[test(test_add_sub)]
+module test_add_sub {
+    import adder_pkg::adder_kind;
+    const CASES : u32                = 11;
+    const WIDTHS: u32        [CASES] = '{1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 16};
+    const KINDS : adder_kind [CASES] = '{
+        adder_kind::RIPPLE, adder_kind::RIPPLE, adder_kind::RIPPLE, adder_kind::RIPPLE, adder_kind::CARRY_SKIP,
+        adder_kind::CARRY_SELECT, adder_kind::SKLANSKY, adder_kind::HAN_CARLSON, adder_kind::BRENT_KUNG,
+        adder_kind::KOGGE_STONE, adder_kind::INFERRED,
+    };
+    inst clk: $tb::clock_gen;
+    var a         : logic<16>           ;
+    var b         : logic<16>           ;
+    var i_cin     : logic               ;
+    var i_subtract: logic               ;
+    var result    : logic<16>    [CASES];
+    var carry     : logic<CASES>        ;
+    var borrow    : logic<CASES>        ;
+    var overflow  : logic<CASES>        ;
+    for i in 0..CASES :width_case {
+        inst dut: add_sub_case #(
+            WIDTH: WIDTHS[i],
+            KIND : KINDS[i] ,
+        ) (
+            a                      ,
+            b                      ,
+            i_cin                  ,
+            i_subtract             ,
+            o_result  : result[i]  ,
+            o_carry   : carry[i]   ,
+            o_borrow  : borrow[i]  ,
+            o_overflow: overflow[i],
+        );
+    }
+    initial {
+        for x in 0..16 {
+            for y in 0..16 {
+                for controls in 0..4 {
+                    // Repeated nibbles retain the exhaustive small cases and exercise long carries.
+                    a          = {x as 4 repeat 4};
+                    b          = {y as 4 repeat 4};
+                    i_subtract = (controls >> 1) as 1;
+                    i_cin      = controls as 1;
+                    clk.next();
+                    for i in 0..CASES {
+                        let range          : i32 = 1 << WIDTHS[i];
+                        let mask           : i32 = range - 1;
+                        let ua             : i32 = (a as i32) & mask;
+                        let ub             : i32 = (b as i32) & mask;
+                        let sa             : i32 = ua - (if ua >= range / 2 ? range : 0);
+                        let sb             : i32 = ub - (if ub >= range / 2 ? range : 0);
+                        let bit_in         : i32 = i_cin as i32;
+                        let unsigned_result: i32 = if i_subtract ? ua - ub - bit_in : ua + ub + bit_in;
+                        let signed_result  : i32 = if i_subtract ? sa - sb - bit_in : sa + sb + bit_in;
+                        $assert(
+                            result[i] == ((unsigned_result & mask) as 16) && carry[i] == (unsigned_result >= range)
+                                && borrow[i] == (unsigned_result <: 0) && overflow[i]
+                                == (signed_result <: -(range / 2) || signed_result >= range / 2),
+                            "add/sub case=%d width=%d a=%d b=%d controls=%d result=%h carry=%d borrow=%d overflow=%d",
+                            i,
+                            WIDTHS[i],
+                            ua,
+                            ub,
+                            controls,
+                            result[i],
+                            carry[i],
+                            borrow[i],
+                            overflow[i],
+                        );
+                    }
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+module div_test_case::<DUT: iter_divider, WIDTH: u32> #(
+    param SIGNED: bbool = false,
+) (
+    clk       : input  clock       ,
+    rst       : input  reset       ,
+    i_valid   : input  logic       ,
+    o_ready   : output logic       ,
+    a         : input  logic<WIDTH>,
+    b         : input  logic<WIDTH>,
+    o_valid   : output logic       ,
+    i_ready   : input  logic       ,
+    q         : output logic<WIDTH>,
+    r         : output logic<WIDTH>,
+    o_div_zero: output logic       ,
+    o_overflow: output logic       ,
+) {
+    inst div: DUT #(
+        WIDTH   ,
+        SIGNED  ,
+    ) (
+        clk         ,
+        rst         ,
+        i_valid     ,
+        o_ready     ,
+        a           ,
+        b           ,
+        o_valid     ,
+        i_ready     ,
+        q           ,
+        r           ,
+        o_div_zero  ,
+        o_overflow  ,
+    );
+}
+
+#[test(test_div_restoring)]
+module test_div_restoring {
+    const WIDTH: u32 = 4;
+    const LIMIT: u32 = 1 << WIDTH;
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+    var a       : logic<WIDTH>    ;
+    var b       : logic<WIDTH>    ;
+    var i_valid : logic           ;
+    var i_ready : logic           ;
+    var ready   : logic<2>        ;
+    var valid   : logic<2>        ;
+    var q       : logic<WIDTH> [2];
+    var r       : logic<WIDTH> [2];
+    var div_zero: logic<2>        ;
+    var overflow: logic<2>        ;
+    for sign in 0..2 :signedness {
+        inst dut: div_test_case::<div_restoring, 4> #(
+            SIGNED: sign != 0,
+        ) (
+            clk                       ,
+            rst                       ,
+            i_valid                   ,
+            o_ready   : ready[sign]   ,
+            a                         ,
+            b                         ,
+            o_valid   : valid[sign]   ,
+            i_ready                   ,
+            q         : q[sign]       ,
+            r         : r[sign]       ,
+            o_div_zero: div_zero[sign],
+            o_overflow: overflow[sign],
+        );
+    }
+
+    function launch (
+        x: input u32,
+        y: input u32,
+    ) {
+        $assert(ready == '1 && valid == 0);
+        a       = x as WIDTH;
+        b       = y as WIDTH;
+        i_valid = 1;
+        i_ready = 0;
+        clk.next();
+        i_valid = 0;
+        a       = '1;
+        b       = '0;
+        $assert(ready == 0 && valid == 0);
+    }
+
+    function wait_result () {
+        for _cycle in 1..WIDTH {
+            clk.next();
+            $assert(ready == 0 && valid == 0);
+        }
+        clk.next();
+        $assert(ready == 0 && valid == '1);
+    }
+
+    function check_result (
+        x: input u32,
+        y: input u32,
+    ) {
+        for sign in 0..2 {
+            let dividend   : i32   = (x as i32) - (if sign != 0 && x >= LIMIT / 2 ? LIMIT as i32 : 0);
+            let divisor    : i32   = (y as i32) - (if sign != 0 && y >= LIMIT / 2 ? LIMIT as i32 : 0);
+            let expected_q : i32   = if divisor == 0 ? -1 : dividend / divisor;
+            let expected_r : i32   = if divisor == 0 ? dividend : dividend - expected_q * divisor;
+            let exceptional: logic = sign != 0 && x == LIMIT / 2 && divisor == -1;
+            $assert(
+                valid[sign] && q[sign] == (expected_q as WIDTH) && r[sign] == (expected_r as WIDTH) && div_zero[sign]
+                    == (y == 0) && overflow[sign] == exceptional,
+                "divide width=%d signed=%d a=%d b=%d q=%h r=%h expected q=%d r=%d",
+                WIDTH,
+                sign,
+                dividend,
+                divisor,
+                q[sign],
+                r[sign],
+                expected_q,
+                expected_r,
+            );
+            if divisor != 0 && !exceptional {
+                let q_bits : logic<WIDTH> = q[sign];
+                let r_bits : logic<WIDTH> = r[sign];
+                let q_value: i32          = (q_bits as i32) - (if sign != 0 && q_bits[msb] ? LIMIT as i32 : 0);
+                let r_value: i32          = (r_bits as i32) - (if sign != 0 && r_bits[msb] ? LIMIT as i32 : 0);
+                let abs_r  : i32          = if r_value <: 0 ? -r_value : r_value;
+                let abs_b  : i32          = if divisor <: 0 ? -divisor : divisor;
+                $assert(dividend == q_value * divisor + r_value && abs_r <: abs_b);
+            }
+        }
+    }
+
+    initial {
+        a       = '0;
+        b       = '0;
+        i_valid = 0;
+        i_ready = 0;
+        rst.assert();
+        launch(1, 1);
+        rst.assert();
+        $assert(ready == '1 && valid == 0);
+        launch(1, 0);
+        wait_result();
+        rst.assert();
+        $assert(ready == '1 && valid == 0);
+        for x in 0..LIMIT {
+            for y in 0..LIMIT {
+                launch(x, y);
+                wait_result();
+                check_result(x, y);
+                if (x + y) % 3 == 0 {
+                    i_valid = 1;
+                    clk.next(2);
+                    check_result(x, y);
+                    $assert(ready == 0);
+                    i_valid = 0;
+                }
+                i_ready = 1;
+                clk.next();
+                $assert(ready == '1 && valid == 0);
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(test_sqrt_digit_by_digit)]
+module test_sqrt_digit_by_digit {
+    inst clk: $tb::clock_gen;
+    var a             : logic<64>;
+    var root_one      : logic    ;
+    var remainder_one : logic    ;
+    var root_odd      : logic<3> ;
+    var remainder_odd : logic<5> ;
+    var root_even     : logic<4> ;
+    var remainder_even: logic<8> ;
+    var root_wide     : logic<32>;
+    var remainder_wide: logic<64>;
+    inst one: sqrt_digit_by_digit #(
+        WIDTH: 1,
+    ) (
+        a          : a[0]         ,
+        o_root     : root_one     ,
+        o_remainder: remainder_one,
+    );
+    inst odd: sqrt_digit_by_digit #(
+        WIDTH: 5,
+    ) (
+        a          : a[4:0]       ,
+        o_root     : root_odd     ,
+        o_remainder: remainder_odd,
+    );
+    inst even: sqrt_digit_by_digit #(
+        WIDTH: 8,
+    ) (
+        a          : a[7:0]        ,
+        o_root     : root_even     ,
+        o_remainder: remainder_even,
+    );
+    inst wide: sqrt_digit_by_digit #(
+        WIDTH: 64,
+    ) (
+        a                          ,
+        o_root     : root_wide     ,
+        o_remainder: remainder_wide,
+    );
+
+    function verify (
+        operand  : input logic<64>,
+        result   : input logic<32>,
+        remainder: input logic<64>,
+    ) {
+        let wide_result: logic<66> = result as 66;
+        let following  : logic<66> = wide_result + 1;
+        let square     : logic<66> = wide_result * wide_result;
+        let next_square: logic<66> = following * following;
+        $assert(
+            square <= (operand as 66) && (operand as 66) <: next_square && square + (remainder as 66) == (operand as 66),
+            "sqrt operand=%h root=%h remainder=%h",
+            operand,
+            result,
+            remainder,
+        );
+    }
+    initial {
+        for x in 0..256 {
+            a = x as 64;
+            clk.next();
+            verify((x & 1) as 64, root_one as 32, remainder_one as 64);
+            verify((x & 31) as 64, root_odd as 32, remainder_odd as 64);
+            verify(x as 64, root_even as 32, remainder_even as 64);
+        }
+        for i in 0..64 {
+            a = (1 as 64) << i;
+            clk.next();
+            verify(a, root_wide, remainder_wide);
+            a = ((1 as 64) << i) - 1;
+            clk.next();
+            verify(a, root_wide, remainder_wide);
+        }
+        a = '1;
+        clk.next();
+        verify(a, root_wide, remainder_wide);
+        $finish();
+    }
+}
+
+#[test(test_div_restoring_edges)]
+module test_div_restoring_edges {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+    var a           : logic<31>;
+    var b           : logic<31>;
+    var i_valid     : logic    ;
+    var i_ready     : logic    ;
+    var ready       : logic    ;
+    var valid       : logic    ;
+    var q           : logic<31>;
+    var r           : logic<31>;
+    var div_zero    : logic    ;
+    var overflow    : logic    ;
+    var ready_one   : logic    ;
+    var valid_one   : logic    ;
+    var q_one       : logic    ;
+    var r_one       : logic    ;
+    var zero_one    : logic    ;
+    var overflow_one: logic    ;
+    inst wide: div_restoring #(
+        WIDTH : 31  ,
+        SIGNED: true,
+    ) (
+        clk                 ,
+        rst                 ,
+        i_valid             ,
+        o_ready   : ready   ,
+        a                   ,
+        b                   ,
+        o_valid   : valid   ,
+        i_ready             ,
+        q                   ,
+        r                   ,
+        o_div_zero: div_zero,
+        o_overflow: overflow,
+    );
+    inst one: div_restoring #(
+        WIDTH : 1   ,
+        SIGNED: true,
+    ) (
+        clk                     ,
+        rst                     ,
+        i_valid                 ,
+        o_ready   : ready_one   ,
+        a         : a[0]        ,
+        b         : b[0]        ,
+        o_valid   : valid_one   ,
+        i_ready                 ,
+        q         : q_one       ,
+        r         : r_one       ,
+        o_div_zero: zero_one    ,
+        o_overflow: overflow_one,
+    );
+
+    function transaction (
+        dividend         : input i32  ,
+        divisor          : input i32  ,
+        expected_q       : input i32  ,
+        expected_r       : input i32  ,
+        expected_zero    : input logic,
+        expected_overflow: input logic,
+    ) {
+        $assert(ready && ready_one && !valid && !valid_one);
+        a       = dividend as 31;
+        b       = divisor as 31;
+        i_valid = 1;
+        i_ready = 0;
+        clk.next();
+        $assert(!valid && !valid_one);
+        i_valid = 0;
+        clk.next();
+        let one_zero: logic = (divisor & 1) == 0;
+        let one_a   : logic = dividend as 1;
+        $assert(
+            valid_one && !ready_one && !valid && zero_one == one_zero && q_one == (one_zero || one_a) && r_one
+                == (one_zero && one_a) && overflow_one == (!one_zero && one_a),
+            "one-bit signed division a=%d b=%d",
+            dividend,
+            divisor,
+        );
+        clk.next(29);
+        $assert(!valid);
+        clk.next();
+        $assert(
+            valid && !ready && valid_one && q == (expected_q as 31) && r == (expected_r as 31) && div_zero
+                == expected_zero && overflow == expected_overflow,
+            "31-bit division a=%d b=%d q=%h r=%h expect q=%d r=%d",
+            dividend,
+            divisor,
+            q,
+            r,
+            expected_q,
+            expected_r,
+        );
+        i_ready = 1;
+        clk.next();
+        $assert(!valid && !valid_one && ready && ready_one);
+    }
+
+    initial {
+        i_valid = 0;
+        i_ready = 0;
+        a       = '0;
+        b       = '0;
+        rst.assert();
+        transaction(-1073741824, -1, -1073741824, 0, 0, 1);
+        transaction(1073741823, 0, -1, 1073741823, 1, 0);
+        transaction(-1073741823, 9, -119304647, 0, 0, 0);
+        transaction(-1073741824, -3, 357913941, -1, 0, 0);
+        transaction(0, 0, -1, 0, 1, 0);
+        $finish();
+    }
+}
+
+#[test(test_div_restoring_widths)]
+module test_div_restoring_widths {
+    const SEED  : u64         = 42;
+    const CASES : u32         = 8;
+    const WIDTHS: u32 [CASES] = '{1, 1, 16, 16, 32, 32, 64, 64};
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+    var rng     : $tb::random::<u64>               ;
+    var a       : logic             <64>           ;
+    var b       : logic             <64>           ;
+    var i_valid : logic                            ;
+    var i_ready : logic                            ;
+    var ready   : logic             <CASES>        ;
+    var valid   : logic             <CASES>        ;
+    var zero    : logic             <CASES>        ;
+    var overflow: logic             <CASES>        ;
+    var q       : logic             <64>    [CASES];
+    var r       : logic             <64>    [CASES];
+
+    for i in 0..CASES :width_case {
+        const WIDTH    : u32          = WIDTHS[i];
+        var   quotient : logic<WIDTH>;
+        var   remainder: logic<WIDTH>;
+        inst dut: div_restoring #(
+            WIDTH             ,
+            SIGNED: i % 2 == 1,
+        ) (
+            clk                    ,
+            rst                    ,
+            i_valid                ,
+            o_ready   : ready[i]   ,
+            a         : a as WIDTH ,
+            b         : b as WIDTH ,
+            o_valid   : valid[i]   ,
+            i_ready                ,
+            q         : quotient   ,
+            r         : remainder  ,
+            o_div_zero: zero[i]    ,
+            o_overflow: overflow[i],
+        );
+        assign q[i] = quotient as 64;
+        assign r[i] = remainder as 64;
+    }
+
+    function check (
+        x: input u64,
+        y: input u64,
+    ) {
+        $assert(ready == '1 && valid == 0);
+        a       = x;
+        b       = y;
+        i_valid = 1;
+        i_ready = 0;
+        clk.next();
+        i_valid = 0;
+        // Hold the shorter divisions under backpressure until all results are available.
+        for cycle in 0..64 {
+            for i in 0..CASES {
+                $assert(valid[i] == (cycle >= WIDTHS[i]) && !ready[i]);
+            }
+            clk.next();
+        }
+        $assert(valid == '1);
+        for i in 0..CASES {
+            let width: u32   = WIDTHS[i];
+            let mask : u64   = 64'hffff_ffff_ffff_ffff >> (64 - width);
+            let sign : u64   = if i % 2 == 1 ? 64'd1 << (width - 1) : 64'd0;
+            let ax   : u64   = x & mask;
+            let by   : u64   = y & mask;
+            let neg_a: logic = (ax & sign) != 0;
+            let neg_b: logic = (by & sign) != 0;
+            let abs_a: u64   = if neg_a ? (64'd0 - ax) & mask : ax;
+            let abs_b: u64   = if neg_b ? (64'd0 - by) & mask : by;
+            // Unsigned magnitudes keep signed minimum / -1 representable in the oracle.
+            let div     : u64 = if by == 0 ? 64'd0 : abs_a / abs_b;
+            let rem     : u64 = if by == 0 ? abs_a : abs_a % abs_b;
+            let expect_q: u64 = if by == 0 ? mask : if neg_a != neg_b ? (64'd0 - div) & mask : div;
+            let expect_r: u64 = if neg_a ? (64'd0 - rem) & mask : rem;
+            $assert(
+                q[i] == expect_q && r[i] == expect_r && zero[i] == (by == 0) && overflow[i] == (neg_a && ax == sign && by == mask),
+                "div width=%d signed=%d seed=%d a=%h b=%h expected=%h,%h got=%h,%h",
+                width,
+                i % 2,
+                SEED,
+                ax,
+                by,
+                expect_q,
+                expect_r,
+                q[i],
+                r[i],
+            );
+        }
+        i_ready = 1;
+        clk.next();
+    }
+
+    initial {
+        i_valid = 0;
+        i_ready = 0;
+        a       = 0;
+        b       = 0;
+        rst.assert();
+        check(0, 0);
+        check(1, 0);
+        check(0, 1);
+        check('1, '1);
+        for i in 0..(CASES / 2) {
+            check(64'd1 << (WIDTHS[2 * i] - 1), '1);
+        }
+        rng.seed(SEED);
+        for i in 0..32 {
+            let x: u64 = rng.get();
+            let y: u64 = rng.get();
+            check(x, y);
+            check(x, y >> i);
+        }
+        $finish();
+    }
+}

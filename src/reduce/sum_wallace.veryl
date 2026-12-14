@@ -1,0 +1,33 @@
+/// Full-precision combinational sum of COUNT equal-width operands.
+///
+/// WIDTH and COUNT must be positive. SIGNED selects unsigned or signed
+/// two's-complement interpretation for all inputs and the result. The
+/// WIDTH + ceil(log2(COUNT)) result bits cover every possible sum.
+/// A Wallace carry-save tree reduces three rows at a time.
+pub module sum_wallace #(
+    param WIDTH : u32   = 16   ,
+    param COUNT : u32   = 4    ,
+    param SIGNED: bbool = false,
+) (
+    i_terms: input  logic<WIDTH>                 [COUNT],
+    o_sum  : output logic<WIDTH + $clog2(COUNT)>        ,
+) {
+    const OUT_WIDTH: u32                      = WIDTH + $clog2(COUNT);
+    var   rows     : logic<OUT_WIDTH> [COUNT];
+    for row in 0..COUNT :extend {
+        let term: logic<WIDTH> = i_terms[row];
+        if OUT_WIDTH == WIDTH :same_width {
+            assign rows[row] = term;
+        } else {
+            let sign_bit: logic = SIGNED && term[msb];
+            assign rows[row] = {sign_bit repeat OUT_WIDTH - WIDTH, term};
+        }
+    }
+    inst sum: wallace_tree #(
+        WIDTH: OUT_WIDTH,
+        ROWS : COUNT    ,
+    ) (
+        i_rows: rows,
+        o_sum       ,
+    );
+}

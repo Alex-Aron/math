@@ -374,3 +374,385 @@ module test_mul_iter {
         $finish();
     }
 }
+
+#[test(test_mul_structural_pipeline)]
+module test_mul_structural_pipeline {
+    const LATENCY: u32 = 3;
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+    var a                 : logic<3>                   ;
+    var b                 : logic<5>                   ;
+    var i_valid           : logic                      ;
+    var valid             : logic<4>                   ;
+    var products          : logic<8>       [4]         ;
+    var registered_valid  : logic                      ;
+    var registered_product: logic<8>                   ;
+    var one_valid         : logic                      ;
+    var one_product       : logic<2>                   ;
+    var expected          : logic<8>       [LATENCY, 4];
+    var expected_one      : logic<2>       [LATENCY]   ;
+    var expected_valid    : logic<LATENCY>             ;
+
+    for signs in 0..4 :sign_case {
+        inst pipe: pipe_test_case::<mul_pipe_wallace, 3, 5> #(
+            A_SIGNED: signs >= 2,
+            B_SIGNED: signs % 2 == 1,
+            LATENCY                 ,
+        ) (
+            clk                     ,
+            rst                     ,
+            i_valid                 ,
+            a                       ,
+            b                       ,
+            o_valid: valid[signs]   ,
+            p      : products[signs],
+        );
+    }
+    inst registered: mul_registered #(
+        A_WIDTH : 3                       ,
+        B_WIDTH : 5                       ,
+        A_SIGNED: true                    ,
+        B_SIGNED: false                   ,
+        LATENCY                           ,
+        KIND    : mul_pkg::mul_kind::DADDA,
+    ) (
+        clk                        ,
+        rst                        ,
+        i_valid                    ,
+        a                          ,
+        b                          ,
+        o_valid: registered_valid  ,
+        p      : registered_product,
+    );
+    inst one_by_one: pipe_test_case::<mul_pipe_wallace, 1, 1> #(
+        LATENCY  ,
+    ) (
+        clk                 ,
+        rst                 ,
+        i_valid             ,
+        a      : a[0]       ,
+        b      : b[0]       ,
+        o_valid: one_valid  ,
+        p      : one_product,
+    );
+
+    function cycle (
+        x           : input logic<3>,
+        y           : input logic<5>,
+        sample_valid: input logic   ,
+    ) {
+        a       = x;
+        b       = y;
+        i_valid = sample_valid;
+        for i in 0..(LATENCY - 1) {
+            for signs in 0..4 {
+                expected[LATENCY - i - 1][signs] = expected[LATENCY - i - 2][signs];
+            }
+            expected_one[LATENCY - i - 1] = expected_one[LATENCY - i - 2];
+        }
+        for signs in 0..4 {
+            let x_value           : i32 = (x as i32) - (if signs >= 2 && x[2] ? 8 : 0);
+            let y_value           : i32 = (y as i32) - (if signs % 2 == 1 && y[4] ? 32 : 0);
+            expected[0][signs] = (x_value * y_value) as 8;
+        }
+        expected_one[0] = (x[0] & y[0]) as 2;
+        expected_valid  = (expected_valid << 1) | (sample_valid as LATENCY);
+        clk.next();
+        let output_valid: logic = expected_valid[LATENCY - 1];
+        $assert(valid == {output_valid repeat 4} && registered_valid == output_valid && one_valid == output_valid);
+        if output_valid {
+            for signs in 0..4 {
+                $assert(
+                    products[signs] == expected[LATENCY - 1][signs],
+                    "Wallace pipe signs=%d expected=%h actual=%h",
+                    signs,
+                    expected[LATENCY - 1][signs],
+                    products[signs],
+                );
+            }
+            $assert(registered_product == expected[LATENCY - 1][2]);
+            $assert(one_product == expected_one[LATENCY - 1]);
+        }
+    }
+
+    initial {
+        a              = 0;
+        b              = 0;
+        i_valid        = 0;
+        expected_valid = '0;
+        rst.assert();
+        for x in 0..8 {
+            for y in 0..32 {
+                cycle(x as 3, y as 5, 1);
+            }
+            cycle(0, 0, 0);
+        }
+        cycle(4, 31, 1);
+        cycle(5, 17, 1);
+        rst.assert();
+        expected_valid = '0;
+        $assert(valid == 0 && !registered_valid && !one_valid);
+        cycle(0, 0, 0);
+        cycle(3, 28, 1);
+        for _i in 0..LATENCY {
+            cycle(0, 0, 0);
+        }
+        $finish();
+    }
+}
+
+#[test(test_mul_pipeline_depths)]
+module test_mul_pipeline_depths {
+    // Six Wallace reduction levels plus the final adder leave two extra delay stages at latency nine.
+    const LATENCIES: u32 [3] = '{1, 2, 9};
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+    var a                 : logic<16>    ;
+    var b                 : logic<16>    ;
+    var i_valid           : logic        ;
+    var valid             : logic<3>     ;
+    var product           : logic<32> [3];
+    var registered_valid  : logic        ;
+    var registered_product: logic<32>    ;
+    var stream            : logic<32>    ;
+    var expected          : logic<32> [9];
+    var expected_valid    : logic<9>     ;
+    var filled            : logic        ;
+
+    for i in 0..3 :depth {
+        inst pipe: pipe_test_case::<mul_pipe_wallace, 16, 16> #(
+            LATENCY: LATENCIES[i],
+        ) (
+            clk                ,
+            rst                ,
+            i_valid            ,
+            a                  ,
+            b                  ,
+            o_valid: valid[i]  ,
+            p      : product[i],
+        );
+    }
+    inst registered: mul_registered #(
+        LATENCY: 1                         ,
+        KIND   : mul_pkg::mul_kind::WALLACE,
+    ) (
+        clk                        ,
+        rst                        ,
+        i_valid                    ,
+        a                          ,
+        b                          ,
+        o_valid: registered_valid  ,
+        p      : registered_product,
+    );
+    inst continuous: mul_registered #(
+        LATENCY: 2                         ,
+        KIND   : mul_pkg::mul_kind::WALLACE,
+    ) (
+        clk        ,
+        rst        ,
+        a          ,
+        b          ,
+        p  : stream,
+    );
+
+    function flush () {
+        rst.assert();
+        filled         = 0;
+        expected_valid = '0;
+        $assert(valid == 0 && !registered_valid);
+    }
+
+    function cycle (
+        x     : input logic<16>,
+        y     : input logic<16>,
+        sample: input logic    ,
+    ) {
+        a       = x;
+        b       = y;
+        i_valid = sample;
+        for i in 0..8 {
+            expected[8 - i] = expected[7 - i];
+        }
+        expected[0]    = (x as 32) * (y as 32);
+        expected_valid = (expected_valid << 1) | (sample as 9);
+        clk.next();
+        for i in 0..3 {
+            let stage: u32 = LATENCIES[i] - 1;
+            $assert(valid[i] == expected_valid[stage], "Wallace valid latency=%d", stage + 1);
+            if valid[i] {
+                $assert(
+                    product[i] == expected[stage],
+                    "Wallace latency=%d expected=%h got=%h",
+                    stage + 1,
+                    expected[stage],
+                    product[i],
+                );
+            }
+        }
+        $assert(registered_valid == sample && (!sample || registered_product == expected[0]));
+        if filled {
+            $assert(stream == expected[1], "continuous product expected=%h got=%h", expected[1], stream);
+        }
+        filled = 1;
+    }
+
+    initial {
+        a       = 0;
+        b       = 0;
+        i_valid = 0;
+        flush();
+        cycle('1, 1, 1);
+        cycle(13, 7, 1);
+        flush();
+        cycle('1, '1, 1);
+        cycle(16'haaaa, 16'h5555, 1);
+        for i in 0..32 {
+            cycle((i * 2113) as 16, (65535 - i * 193) as 16, i % 4 != 2);
+        }
+        for _i in 0..9 {
+            cycle(0, 0, 0);
+        }
+        $finish();
+    }
+}
+
+#[test(test_mul_seq_widths)]
+module test_mul_seq_widths {
+    const SEED    : u64         = 42;
+    const CASES   : u32         = 7;
+    const A_WIDTHS: u32 [CASES] = '{1, 1, 7, 4, 5, 8, 16};
+    const B_WIDTHS: u32 [CASES] = '{1, 7, 1, 4, 3, 16, 8};
+    const LATENCY : u32         = 4;
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+    var rng       : $tb::random::<u64>               ;
+    var a         : logic             <16>           ;
+    var b         : logic             <16>           ;
+    var i_valid   : logic                            ;
+    var i_ready   : logic                            ;
+    var ready     : logic             <4>  [CASES]   ;
+    var valid     : logic             <4>  [CASES]   ;
+    var pipe_valid: logic             <4>  [CASES]   ;
+    var products  : logic             <32> [CASES, 4];
+    var piped     : logic             <32> [CASES, 4];
+
+    for i in 0..CASES :width_case {
+        const AW: u32 = A_WIDTHS[i];
+        const BW: u32 = B_WIDTHS[i];
+        for signs in 0..4 :sign_case {
+            var result : logic<AW + BW>;
+            var delayed: logic<AW + BW>;
+            inst iterative: mul_iter_shift_add #(
+                A_WIDTH : AW            ,
+                B_WIDTH : BW            ,
+                A_SIGNED: signs >= 2,
+                B_SIGNED: signs % 2 != 0,
+            ) (
+                clk                     ,
+                rst                     ,
+                i_valid                 ,
+                o_ready: ready[i][signs],
+                a      : a as AW        ,
+                b      : b as BW        ,
+                o_valid: valid[i][signs],
+                i_ready                 ,
+                p      : result         ,
+            );
+            inst pipe: mul_pipe_wallace #(
+                A_WIDTH : AW            ,
+                B_WIDTH : BW            ,
+                A_SIGNED: signs >= 2,
+                B_SIGNED: signs % 2 != 0,
+                LATENCY                 ,
+            ) (
+                clk                          ,
+                rst                          ,
+                i_valid                      ,
+                a      : a as AW             ,
+                b      : b as BW             ,
+                o_valid: pipe_valid[i][signs],
+                p      : delayed             ,
+            );
+            assign products[i][signs] = result as 32;
+            assign piped[i][signs]    = delayed as 32;
+        }
+    }
+
+    function check (
+        x: input logic<16>,
+        y: input logic<16>,
+    ) {
+        a       = x;
+        b       = y;
+        i_ready = 0;
+        i_valid = 1;
+        for i in 0..CASES {
+            $assert(ready[i] == '1 && valid[i] == 0);
+        }
+        clk.next();
+        i_valid = 0;
+        a       = ~x;
+        b       = ~y;
+        // All iterators launch together. Stall earlier results until the widest one arrives.
+        for cycle in 0..17 {
+            for i in 0..CASES {
+                let aw  : u32   = A_WIDTHS[i];
+                let bw  : u32   = B_WIDTHS[i];
+                let due : logic = cycle + 1 == LATENCY;
+                let done: logic = cycle >= bw;
+                $assert(ready[i] == 0 && valid[i] == {done repeat 4} && pipe_valid[i] == {due repeat 4});
+                if due || done {
+                    let ax: i32 = (x as i32) & ((1 << aw) - 1);
+                    let by: i32 = (y as i32) & ((1 << bw) - 1);
+                    for signs in 0..4 {
+                        let lhs     : i32       = ax - (if signs >= 2 && ax >= (1 << (aw - 1)) ? 1 << aw : 0);
+                        let rhs     : i32       = by - (if signs % 2 == 1 && by >= (1 << (bw - 1)) ? 1 << bw : 0);
+                        let expected: logic<32> = ((lhs * rhs) & ((1 << (aw + bw)) - 1)) as 32;
+                        $assert(
+                            (!due || piped[i][signs] == expected) && (!done || products[i][signs] == expected),
+                            "%dx%d signs=%d a=%h b=%h cycle=%d expected=%h iter=%h pipe=%h seed=%d",
+                            aw,
+                            bw,
+                            signs,
+                            x,
+                            y,
+                            cycle,
+                            expected,
+                            products[i][signs],
+                            piped[i][signs],
+                            SEED,
+                        );
+                    }
+                }
+            }
+            i_ready = cycle == 16;
+            clk.next();
+        }
+    }
+
+    initial {
+        a       = 0;
+        b       = 0;
+        i_valid = 0;
+        i_ready = 0;
+        rst.assert();
+        for x in 0..32 {
+            for y in 0..16 {
+                check(x as 16, y as 16);
+            }
+        }
+        check('1, '1);
+        for i in 0..16 {
+            check(16'd1 << i, '1);
+            check('1, 16'd1 << i);
+            check(16'd1 << i, 16'd1 << i);
+        }
+        rng.seed(SEED);
+        for _i in 0..64 {
+            let x: u64 = rng.get();
+            let y: u64 = rng.get();
+            check(x as 16, y as 16);
+        }
+        $finish();
+    }
+}

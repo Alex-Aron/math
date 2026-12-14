@@ -1,0 +1,56 @@
+/// Combinational conversion between scaled-integer formats.
+///
+/// I_WIDTH and O_WIDTH must be positive. Each fraction count is in
+/// 0..=its width. An encoded integer x represents x * 2**(-FRAC).
+/// Signed formats use two's complement. TRUNCATE rounds toward zero, FLOOR
+/// rounds toward negative infinity, and NEAREST_EVEN resolves exact ties
+/// toward the even output integer. o_overflow marks a rounded value outside
+/// the output range. SATURATE clamps that value, otherwise it wraps modulo
+/// 2**O_WIDTH. o_result has O_WIDTH bits.
+pub module fixed_rescale #(
+    param I_WIDTH : u32                   = 16                                 ,
+    param O_WIDTH : u32                   = 16                                 ,
+    param I_FRAC  : u32                   = 8                                  ,
+    param O_FRAC  : u32                   = 8                                  ,
+    param I_SIGNED: bbool                 = false                              ,
+    param O_SIGNED: bbool                 = false                              ,
+    param ROUND   : fixed_pkg::round_kind = fixed_pkg::round_kind::NEAREST_EVEN,
+    param SATURATE: bbool                 = true                               ,
+) (
+    i_value   : input  logic<I_WIDTH>,
+    o_result  : output logic<O_WIDTH>,
+    o_overflow: output logic         ,
+) {
+    import fixed_pkg::round_kind;
+    const LEFT : u32 = if O_FRAC >= I_FRAC ? O_FRAC - I_FRAC : 0;
+    const RIGHT: u32 = if I_FRAC >= O_FRAC ? I_FRAC - O_FRAC : 0;
+    // One guard bit keeps an unsigned input positive and retains any rounding carry.
+    const WORK_WIDTH: u32               = (if I_WIDTH + LEFT >= O_WIDTH ? I_WIDTH + LEFT : O_WIDTH) + 1;
+    const MIN_VALUE : logic<O_WIDTH>    = if O_SIGNED ? (1 as O_WIDTH) << (O_WIDTH - 1) : '0;
+    const MAX_VALUE : logic<O_WIDTH>    = ~MIN_VALUE;
+    let   negative  : logic             = I_SIGNED && i_value[msb];
+    let   extended  : logic<WORK_WIDTH> = {negative repeat WORK_WIDTH - I_WIDTH, i_value};
+    var   rounded   : logic<WORK_WIDTH>;
+    if RIGHT >: 0 :downscale {
+        // Arithmetic shift gives floor for either sign. The discarded low
+        // bits are the nonnegative distance above that floor, even for x < 0.
+        const HALF     : logic<RIGHT>      = (1 as RIGHT) << (RIGHT - 1);
+        let   whole    : logic<WORK_WIDTH> = {negative repeat RIGHT, extended[msb:RIGHT]};
+        let   discarded: logic<RIGHT>      = i_value[RIGHT - 1:0];
+        let   increment: logic             = if ROUND == round_kind::NEAREST_EVEN ?
+            discarded >: HALF || (discarded == HALF && whole[0])
+        :
+            ROUND == round_kind::TRUNCATE && negative && discarded != 0
+        ;
+        assign rounded = whole + (increment as WORK_WIDTH);
+    } else {
+        assign rounded = extended << LEFT;
+    }
+    // The rounded result fits exactly when the discarded high bits are
+    // the sign extension (or zero extension) of the output.
+    let sign_bit: logic          = O_SIGNED && rounded[O_WIDTH - 1];
+    let overflow: logic          = rounded[msb:O_WIDTH] != {sign_bit repeat WORK_WIDTH - O_WIDTH};
+    let limit   : logic<O_WIDTH> = if rounded[msb] ? MIN_VALUE : MAX_VALUE;
+    assign o_result   = if SATURATE && overflow ? limit : rounded as O_WIDTH;
+    assign o_overflow = overflow;
+}

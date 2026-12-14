@@ -73,6 +73,7 @@ module test_mul_comb {
     var array_product: logic             <4, 128> [CASES];
     var wallace      : logic             <4, 128> [CASES];
     var dadda        : logic             <4, 128> [CASES];
+    var booth4       : logic             <4, 128> [CASES];
     for i in 0..CASES :width_case {
         const A_WIDTH: u32 = A_WIDTHS[i];
         const B_WIDTH: u32 = B_WIDTHS[i];
@@ -107,6 +108,14 @@ module test_mul_comb {
             x                 ,
             y                 ,
             products: dadda[i],
+        );
+        inst booth4_dut: mul_test_case::<mul_booth4> #(
+            A_WIDTH: A_WIDTH,
+            B_WIDTH: B_WIDTH,
+        ) (
+            x                  ,
+            y                  ,
+            products: booth4[i],
         );
     }
 
@@ -167,6 +176,7 @@ module test_mul_comb {
                 check_result("mul_array", aw, bw, signs, a_bits, b_bits, expected, array_product[i][signs]);
                 check_result("mul_wallace", aw, bw, signs, a_bits, b_bits, expected, wallace[i][signs]);
                 check_result("mul_dadda", aw, bw, signs, a_bits, b_bits, expected, dadda[i][signs]);
+                check_result("mul_booth4", aw, bw, signs, a_bits, b_bits, expected, booth4[i][signs]);
             }
         }
     }
@@ -202,8 +212,10 @@ module test_mul_comb {
 module test_full_mul {
     import mul_pkg::mul_kind;
 
-    const COUNT: u32              = 4;
-    const KINDS: mul_kind [COUNT] = '{mul_kind::INFERRED, mul_kind::ARRAY, mul_kind::WALLACE, mul_kind::DADDA,};
+    const COUNT: u32              = 5;
+    const KINDS: mul_kind [COUNT] = '{
+        mul_kind::INFERRED, mul_kind::ARRAY, mul_kind::WALLACE, mul_kind::DADDA, mul_kind::BOOTH4,
+    };
 
     inst clock_gen: $tb::clock_gen;
     var a              : logic<3>           ;

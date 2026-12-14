@@ -1,0 +1,59 @@
+/// Combinational radix-4 modified Booth multiplication with Wallace reduction.
+///
+/// Positive operand widths and independent signedness flags produce the exact
+/// A_WIDTH + B_WIDTH bit product, signed when either operand is signed.
+/// Each overlapping triplet of multiplier bits selects 0, +/-a, or +/-2*a.
+/// An unsigned multiplier has a leading zero before recoding.
+pub module mul_booth4 for comb_multiplier #(
+    param A_WIDTH : u32   = 16   ,
+    param B_WIDTH : u32   = 16   ,
+    param A_SIGNED: bbool = false,
+    param B_SIGNED: bbool = false,
+) (
+    a: input  logic<A_WIDTH>          ,
+    b: input  logic<B_WIDTH>          ,
+    p: output logic<A_WIDTH + B_WIDTH>,
+) {
+    const P_WIDTH: u32                   = A_WIDTH + B_WIDTH;
+    const DIGITS : u32                   = (B_WIDTH + (if B_SIGNED ? 1 : 2)) / 2;
+    const PAD    : u32                   = 2 * DIGITS - B_WIDTH;
+    let   b_sign : logic                 = B_SIGNED && b[msb];
+    var   recode : logic<2 * DIGITS + 1>;
+    if PAD == 0 :exact_width {
+        assign recode = {b, 1'b0};
+    } else {
+        assign recode = {b_sign repeat PAD, b, 1'b0};
+    }
+
+    let a_sign         : logic                       = A_SIGNED && a[msb];
+    let a_extended     : logic<P_WIDTH>              = {a_sign repeat B_WIDTH, a};
+    let twice          : logic<P_WIDTH>              = a_extended << 1;
+    var rows           : logic<P_WIDTH> [DIGITS + 1];
+    var negative_digits: logic<DIGITS>              ;
+    for digit in 0..DIGITS :partial {
+        let code    : logic<3>       = recode[2 * digit + 2:2 * digit];
+        let one     : logic          = code[1] ^ code[0];
+        let two     : logic          = !one && (code[2] ^ code[1]);
+        let selected: logic<P_WIDTH> = if one ? a_extended : if two ? twice : '0;
+        let negative: logic          = code[2] && (one || two);
+        assign negative_digits[digit] = negative;
+        assign rows[digit]            = (selected ^ {negative repeat P_WIDTH}) << (2 * digit);
+    }
+    // Complete two's-complement negation with one correction bit per
+    // negative digit. Reducing these bits with the rows avoids a separate
+    // carry-propagate negation for each digit.
+    for column in 0..P_WIDTH :correction {
+        if column % 2 == 0 && column / 2 <: DIGITS :digit {
+            assign rows[DIGITS][column] = negative_digits[column / 2];
+        } else {
+            assign rows[DIGITS][column] = 0;
+        }
+    }
+    inst reduce: wallace_tree #(
+        WIDTH: P_WIDTH   ,
+        ROWS : DIGITS + 1,
+    ) (
+        i_rows: rows,
+        o_sum : p   ,
+    );
+}

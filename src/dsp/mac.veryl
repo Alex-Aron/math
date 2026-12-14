@@ -1,0 +1,44 @@
+/// Combinational multiply-accumulate step with an external accumulator.
+///
+/// Widths are positive and ACC_WIDTH >= A_WIDTH + B_WIDTH. A_SIGNED and
+/// B_SIGNED independently select two's-complement operands. The accumulator
+/// and result are signed if either operand is signed. Computes the full
+/// a*b + i_acc with no intermediate rounding, wraps to ACC_WIDTH bits, and
+/// sets o_overflow if the exact sum is outside the accumulator range. A
+/// caller can register o_acc and feed it back to accumulate over time.
+pub module mac #(
+    param A_WIDTH  : u32               = 8                          ,
+    param B_WIDTH  : u32               = 8                          ,
+    param A_SIGNED : bbool             = false                      ,
+    param B_SIGNED : bbool             = false                      ,
+    param ACC_WIDTH: u32               = A_WIDTH + B_WIDTH          ,
+    param KIND     : mul_pkg::mul_kind = mul_pkg::mul_kind::INFERRED,
+) (
+    a         : input  logic<A_WIDTH>  ,
+    b         : input  logic<B_WIDTH>  ,
+    i_acc     : input  logic<ACC_WIDTH>,
+    o_acc     : output logic<ACC_WIDTH>,
+    o_overflow: output logic           ,
+) {
+    const P_WIDTH: u32            = A_WIDTH + B_WIDTH;
+    const SIGNED : bbool          = A_SIGNED || B_SIGNED;
+    var   product: logic<P_WIDTH>;
+    inst multiply: full_mul #(
+        A_WIDTH   ,
+        B_WIDTH   ,
+        A_SIGNED  ,
+        B_SIGNED  ,
+        KIND      ,
+    ) (
+        a         ,
+        b         ,
+        p: product,
+    );
+
+    let product_sign    : logic                = SIGNED && product[msb];
+    let accumulator_sign: logic                = SIGNED && i_acc[msb];
+    let extended_product: logic<ACC_WIDTH + 1> = {product_sign repeat ACC_WIDTH + 1 - P_WIDTH, product};
+    let result          : logic<ACC_WIDTH + 1> = {accumulator_sign, i_acc} + extended_product;
+    assign o_acc      = result as ACC_WIDTH;
+    assign o_overflow = if SIGNED ? result[ACC_WIDTH] != result[ACC_WIDTH - 1] : result[ACC_WIDTH];
+}

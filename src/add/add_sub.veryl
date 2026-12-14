@@ -1,0 +1,38 @@
+/// Combinational add/subtract using one selectable carry-propagate adder.
+///
+/// For WIDTH >= 1, i_subtract selects a - b - i_cin instead of a + b + i_cin.
+/// o_result wraps modulo 2**WIDTH. o_carry reports unsigned carry on addition
+/// and o_borrow reports unsigned borrow on subtraction. The inactive flag is
+/// zero. o_overflow reports signed two's-complement overflow in either mode.
+pub module add_sub #(
+    param WIDTH: u32                   = 16                             ,
+    param KIND : adder_pkg::adder_kind = adder_pkg::adder_kind::INFERRED,
+) (
+    a         : input  logic<WIDTH>    ,
+    b         : input  logic<WIDTH>    ,
+    i_subtract: input  logic           ,
+    i_cin     : input  logic        = 0,
+    o_result  : output logic<WIDTH>    ,
+    o_carry   : output logic           ,
+    o_borrow  : output logic           ,
+    o_overflow: output logic           ,
+) {
+    let b_effective: logic<WIDTH>     = b ^ {i_subtract repeat WIDTH};
+    let carry_in   : logic            = i_cin ^ i_subtract;
+    var extended   : logic<WIDTH + 1>;
+    inst adder: full_add #(
+        WIDTH  ,
+        KIND   ,
+    ) (
+        a                  ,
+        b     : b_effective,
+        cin   : carry_in   ,
+        result: extended   ,
+    );
+
+    let result_bits: logic<WIDTH> = extended[WIDTH - 1:0];
+    assign o_result   = result_bits;
+    assign o_carry    = !i_subtract && extended[WIDTH];
+    assign o_borrow   = i_subtract && !extended[WIDTH];
+    assign o_overflow = (a[msb] == b_effective[msb]) && (a[msb] != result_bits[msb]);
+}

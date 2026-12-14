@@ -1,0 +1,25 @@
+/// Ready/valid integer quotient and remainder, both WIDTH bits (WIDTH >= 1).
+///
+/// SIGNED selects two's-complement operands and outputs. Quotient rounds
+/// toward zero and nonzero remainder has the sign of the dividend.
+/// Division by zero returns all ones for q, the dividend for r, and sets
+/// o_div_zero. Signed minimum divided by -1 returns the minimum for q, zero
+/// for r, and sets o_overflow. The exception flags are mutually exclusive.
+/// Reset flushes validity. Data and flags hold under output backpressure.
+pub proto module iter_divider #(
+    param WIDTH : u32   = 16   ,
+    param SIGNED: bbool = false,
+) (
+    clk       : input  clock       ,
+    rst       : input  reset       ,
+    i_valid   : input  logic       ,
+    o_ready   : output logic       ,
+    a         : input  logic<WIDTH>,
+    b         : input  logic<WIDTH>,
+    o_valid   : output logic       ,
+    i_ready   : input  logic       ,
+    q         : output logic<WIDTH>,
+    r         : output logic<WIDTH>,
+    o_div_zero: output logic       ,
+    o_overflow: output logic       ,
+);

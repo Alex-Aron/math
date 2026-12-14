@@ -23,11 +23,12 @@ Do not sacrifice correctness for a better synthesis estimate. Do not claim that 
 - `comb_adder` defines the common interface for `add_inferred`, `add_ripple`, `add_brent_kung`, `add_kogge_stone`, `add_sklansky`, `add_han_carlson`, `add_carry_select`, and `add_carry_skip`.
 - `full_add` selects a built-in adder with `adder_pkg::adder_kind` at elaboration and packs `cout` and `sum` into one result.
 - `compressor_3_2` is the public one-bit compressor and can also be used as a full adder.
-- `comb_multiplier` defines the shared combinational interface for `mul_inferred`, `mul_array`, `mul_wallace`, and `mul_dadda`. All four support independent widths and all four signedness combinations.
+- `comb_multiplier` defines the shared combinational interface for `mul_inferred`, `mul_array`, `mul_wallace`, `mul_dadda`, and `mul_booth4`. All five support independent widths and all four signedness combinations.
 - `full_mul` selects one of the built-in combinational multipliers at elaboration with `mul_pkg::mul_kind`.
 - `mul_registered` uses the same architecture selection and registers the product for a fixed `LATENCY >= 1`.
-- `pipe_multiplier` defines the fixed-latency interface implemented by `mul_pipe_inferred` for throughput of one input per cycle. `iter_multiplier` defines the ready/valid interface implemented by `mul_iter_shift_add` for iterative shift-and-add multiplication.
-- Veryl 0.23.0 is the verified toolchain for the native tests and synthesis smoke projects. Registry publication is pending a public repository URL, a license selection, and an initial Git release.
+- `pipe_multiplier` defines the fixed-latency interface implemented by `mul_pipe_inferred` and `mul_pipe_wallace` for throughput of one input per cycle. `iter_multiplier` defines the ready/valid interface implemented by `mul_iter_shift_add` for iterative shift-and-add multiplication.
+- `add_sub`, `div_restoring`, `sqrt_digit_by_digit`, `fixed_rescale`, `sum_wallace`, `mac`, and `dot_product` extend the public arithmetic and DSP families.
+- Veryl 0.23.0 is the verified toolchain. The release record pins `0.1.0` to the earlier API. The development tree targets `0.2.0`. The benchmark runner and SystemVerilog export are documented in the README.
 
 ## 2. Working with this repository
 
@@ -226,11 +227,11 @@ Use the current library inventory above to distinguish implemented modules from 
 
 | Phase | Deliverables |
 | --- | --- |
-| 0 — Foundation | Configuration, README, tests, and arithmetic contracts are in place. The initial registry release is pending. |
+| 0 — Foundation | Configuration, README, tests, and arithmetic contracts are in place. The release record pins 0.1.0. |
 | 1 — Primitives and adders | Eight combinational adders and a 3:2 compressor are implemented. A grouped carry-lookahead adder remains a candidate. |
-| 2 — Multipliers | The signed and mixed-sign combinational, registered pipeline, and shift-and-add variants are implemented. Future work includes radix-4 Booth, reusable final adders, and pipelines that split multiplier logic across stages. |
-| 3 — PPA | Separate adder and multiplier smoke projects are in place. Future work includes reproducible width and signedness sweeps and versioned comparisons. |
-| 4 — Integer/DSP | Restoring/non-restoring division, multi-operand reduction, MAC, dot product, square, integer square root, CLZ, popcount, shifter, fixed-point rounding/saturation |
+| 2 — Multipliers | The signed and mixed-sign combinational, registered pipeline, and shift-and-add variants are implemented. Radix-4 Booth and a stage-split Wallace multiplier are implemented. Reusable final adders remain a candidate. |
+| 3 — PPA | The smoke projects and reproducible width and signedness sweep are in place. Curated, versioned comparisons can build on the raw reports. |
+| 4 — Integer/DSP | Restoring division, multi-operand reduction, MAC, dot product, integer square root, and fixed-point rounding and saturation are implemented. Non-restoring division and specialized square or shifter architectures remain candidates. |
 | 5 — Extensions | Additional pipelined and handshaked architectures, CORDIC, reciprocal, specialized or approximate arithmetic, floating point |
 
 Add comparable smoke tops as each architecture lands. Existing `$std` operations need not be reimplemented unless there is a meaningful architectural alternative or a reusable arithmetic role.

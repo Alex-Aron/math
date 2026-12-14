@@ -53,6 +53,11 @@ def group_modules(rows):
     return (
         adders,
         Section("Multipliers", [], multiplier_sections),
+        from_source("Division", "div"),
+        from_source("Square Roots", "sqrt"),
+        from_source("Fixed Point", "fixed"),
+        from_source("Reductions", "reduce"),
+        from_source("DSP", "dsp"),
         primitives,
         Section("Other Modules", list(remaining)),
     )
