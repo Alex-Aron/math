@@ -3,3 +3,7 @@
 [[releases]]
 version = "0.1.0"
 revision = "e3ea925a3b327a4fdc1202930216d37770c6b5e4"
+
+[[releases]]
+version = "0.2.0"
+revision = "c87d9507d8c20965bc3e0258b6518dd813da7066"

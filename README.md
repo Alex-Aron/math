@@ -2,26 +2,10 @@
 
 `math` is a Veryl arithmetic RTL library for comparing hardware architectures with a common arithmetic contract.
 
-## Install
-
-Pin the recorded `0.1.0` release in a consumer's `Veryl.toml`. Its [release record](Veryl.pub) points to `e3ea925`.
-
 ```toml
 [dependencies]
 math = { github = "Alex-Aron/math", version = "=0.1.0" }
 ```
-
-This README describes the unreleased `0.2.0` tree. To try the modules below, clone this repository and replace the dependency entry with `math = { path = "../math" }`, adjusting the path relative to the consumer's manifest. Use Veryl 0.23.0. [Veryl dependency syntax](https://doc.veryl-lang.org/book/06_development_environment/02_dependencies.html)
-
-### Migrating from 0.1.0
-
-| 0.1.0 API | Current tree |
-| --- | --- |
-| `mul_comb::<IMPL, A_WIDTH, B_WIDTH>` | Instantiate `IMPL` with width and signedness parameters, or select a built-in implementation with `full_mul`. |
-| `mul_pipe::<IMPL, A_WIDTH, B_WIDTH>` | Instantiate the fixed-latency implementation with explicit widths and `LATENCY`. `mul_registered` selects a built-in combinational datapath, and `mul_pipe_wallace` splits the reduction tree across clocks. |
-| `mul_iter::<IMPL, A_WIDTH, B_WIDTH>` | Instantiate the iterative implementation with explicit widths and the updated handshake names. |
-| Input-side ready output named `i_ready` | Connect it to `o_ready`. |
-| Downstream ready input named `o_ready` | Connect it to `i_ready`. |
 
 ## Combinational adders
 
