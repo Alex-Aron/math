@@ -1,0 +1,248 @@
+/// Combinational binary addition (i_subtract low) or subtraction (high).
+/// Exact cancellation gives +0. Adding two effective negative zeros gives
+/// -0. Signaling NaNs and opposite effective infinities set o_invalid.
+///
+/// Packed operands and result have 1 + EXP_WIDTH + FRAC_WIDTH bits.
+/// Fields are sign, exponent (2..=11 bits, bias 2**(EXP_WIDTH-1) - 1),
+/// and fraction (2..=52 bits). Supports gradual subnormals and rounds
+/// once to nearest, ties to even. Overflow gives signed infinity and
+/// sets o_overflow and o_inexact. Underflow requires an inexact result
+/// that is zero or subnormal after rounding. NaNs and invalid operations
+/// return a positive quiet NaN with just the high fraction bit set.
+pub module fp_add_sub #(
+    /// Named format from fp_pkg. Explicit width parameters override its defaults.
+    param FORMAT    : fp_pkg::fp = fp_pkg::FP32              ,
+    param EXP_WIDTH : u32        = fp_pkg::exp_width(FORMAT) ,
+    param FRAC_WIDTH: u32        = fp_pkg::frac_width(FORMAT),
+) (
+    a          : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    b          : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    i_subtract : input  logic                            ,
+    o_result   : output logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    o_invalid  : output logic                            ,
+    o_overflow : output logic                            ,
+    o_underflow: output logic                            ,
+    o_inexact  : output logic                            ,
+) {
+    var larger     : logic<FRAC_WIDTH + 1>;
+    var smaller    : logic<FRAC_WIDTH + 1>;
+    var max_exp    : logic<EXP_WIDTH>     ;
+    var distance   : logic<EXP_WIDTH>     ;
+    var subtract   : logic                ;
+    var sign_larger: logic                ;
+    var sign_zero  : logic                ;
+    var nan        : logic                ;
+    var inf        : logic                ;
+    inst prepare: fp_add_prepare #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        a                         ,
+        b                         ,
+        i_subtract                ,
+        o_larger     : larger     ,
+        o_smaller    : smaller    ,
+        o_exp        : max_exp    ,
+        o_distance   : distance   ,
+        o_subtract   : subtract   ,
+        o_sign_larger: sign_larger,
+        o_sign_zero  : sign_zero  ,
+        o_invalid                 ,
+        o_nan        : nan        ,
+        o_inf        : inf        ,
+    );
+
+    var aligned: logic<FRAC_WIDTH + 4>;
+    inst align: fp_add_align #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_smaller : smaller ,
+        i_distance: distance,
+        o_aligned : aligned ,
+    );
+
+    var magnitude: logic<FRAC_WIDTH + 5>;
+    inst add_magnitude: fp_add_magnitude #(
+        FRAC_WIDTH  ,
+    ) (
+        i_larger   : larger   ,
+        i_aligned  : aligned  ,
+        i_subtract : subtract ,
+        o_magnitude: magnitude,
+    );
+
+    var sig     : logic       <FRAC_WIDTH + 4>;
+    var exponent: signed logic<EXP_WIDTH + 7> ;
+    var sign    : logic                       ;
+    var zero    : logic                       ;
+    inst normalize: fp_add_normalize #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_magnitude  : magnitude  ,
+        i_exp        : max_exp    ,
+        i_sign_larger: sign_larger,
+        i_sign_zero  : sign_zero  ,
+        o_sig        : sig        ,
+        o_exp        : exponent   ,
+        o_sign       : sign       ,
+        o_zero       : zero       ,
+    );
+
+    inst pack: fp_round_pack #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_sign     : sign    ,
+        i_exp      : exponent,
+        i_sig      : sig     ,
+        i_nan      : nan     ,
+        i_inf      : inf     ,
+        i_zero     : zero    ,
+        o_result             ,
+        o_overflow           ,
+        o_underflow          ,
+        o_inexact            ,
+    );
+}
+
+// Sort the magnitudes so subtraction cannot produce a negative difference.
+module fp_add_prepare #(
+    param EXP_WIDTH : u32 = 8 ,
+    param FRAC_WIDTH: u32 = 23,
+) (
+    a            : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    b            : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    i_subtract   : input  logic                            ,
+    o_larger     : output logic<FRAC_WIDTH + 1>            ,
+    o_smaller    : output logic<FRAC_WIDTH + 1>            ,
+    o_exp        : output logic<EXP_WIDTH>                 ,
+    o_distance   : output logic<EXP_WIDTH>                 ,
+    o_subtract   : output logic                            ,
+    o_sign_larger: output logic                            ,
+    o_sign_zero  : output logic                            ,
+    o_invalid    : output logic                            ,
+    o_nan        : output logic                            ,
+    o_inf        : output logic                            ,
+) {
+    const PRECISION: u32              = FRAC_WIDTH + 1;
+    var   exp_a    : logic<EXP_WIDTH>;
+    var   exp_b    : logic<EXP_WIDTH>;
+    var   sig_a    : logic<PRECISION>;
+    var   sig_b    : logic<PRECISION>;
+    var   inf_a    : logic           ;
+    var   inf_b    : logic           ;
+    var   nan_a    : logic           ;
+    var   nan_b    : logic           ;
+    var   snan_a   : logic           ;
+    var   snan_b   : logic           ;
+    inst unpack_a: fp_unpack #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_value: a     ,
+        o_exp  : exp_a ,
+        o_sig  : sig_a ,
+        o_zero : _     ,
+        o_inf  : inf_a ,
+        o_nan  : nan_a ,
+        o_snan : snan_a,
+    );
+    inst unpack_b: fp_unpack #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_value: b     ,
+        o_exp  : exp_b ,
+        o_sig  : sig_b ,
+        o_zero : _     ,
+        o_inf  : inf_b ,
+        o_nan  : nan_b ,
+        o_snan : snan_b,
+    );
+
+    let swap         : logic            = a[EXP_WIDTH + FRAC_WIDTH - 1:0] <: b[EXP_WIDTH + FRAC_WIDTH - 1:0];
+    let sign_b       : logic            = b[msb] ^ i_subtract;
+    let subtract     : logic            = a[msb] ^ sign_b;
+    let max_exp      : logic<EXP_WIDTH> = if swap ? exp_b : exp_a;
+    let indeterminate: logic            = inf_a && inf_b && subtract;
+    assign o_larger      = if swap ? sig_b : sig_a;
+    assign o_smaller     = if swap ? sig_a : sig_b;
+    assign o_exp         = max_exp;
+    assign o_distance    = max_exp - (if swap ? exp_a : exp_b);
+    assign o_subtract    = subtract;
+    assign o_sign_larger = if swap ? sign_b : a[msb];
+    assign o_sign_zero   = a[msb] && sign_b;
+    assign o_invalid     = snan_a || snan_b || indeterminate;
+    assign o_nan         = nan_a || nan_b || indeterminate;
+    assign o_inf         = inf_a || inf_b;
+}
+
+// Align with guard, round and sticky positions. Cancellation of more
+// than one bit requires an exponent distance of at most one, so the
+// alignment is exact in those cases.
+module fp_add_align #(
+    param EXP_WIDTH : u32 = 8 ,
+    param FRAC_WIDTH: u32 = 23,
+) (
+    i_smaller : input  logic<FRAC_WIDTH + 1>,
+    i_distance: input  logic<EXP_WIDTH>     ,
+    o_aligned : output logic<FRAC_WIDTH + 4>,
+) {
+    inst align: fp_shift_right #(
+        WIDTH      : FRAC_WIDTH + 4,
+        SHIFT_WIDTH: EXP_WIDTH     ,
+    ) (
+        i_sig  : {i_smaller, 3'b000},
+        i_shift: i_distance         ,
+        o_sig  : o_aligned          ,
+    );
+}
+
+module fp_add_magnitude #(
+    param FRAC_WIDTH: u32 = 23,
+) (
+    i_larger   : input  logic<FRAC_WIDTH + 1>,
+    i_aligned  : input  logic<FRAC_WIDTH + 4>,
+    i_subtract : input  logic                ,
+    o_magnitude: output logic<FRAC_WIDTH + 5>,
+) {
+    const SUM_BITS: u32             = FRAC_WIDTH + 5;
+    let   left    : logic<SUM_BITS> = {1'b0, i_larger, 3'b000};
+    let   right   : logic<SUM_BITS> = {1'b0, i_aligned};
+    assign o_magnitude = if i_subtract ? left - right : left + right;
+}
+
+module fp_add_normalize #(
+    param EXP_WIDTH : u32 = 8 ,
+    param FRAC_WIDTH: u32 = 23,
+) (
+    i_magnitude  : input  logic       <FRAC_WIDTH + 5>,
+    i_exp        : input  logic       <EXP_WIDTH>     ,
+    i_sign_larger: input  logic                       ,
+    i_sign_zero  : input  logic                       ,
+    o_sig        : output logic       <FRAC_WIDTH + 4>,
+    o_exp        : output signed logic<EXP_WIDTH + 7> ,
+    o_sign       : output logic                       ,
+    o_zero       : output logic                       ,
+) {
+    const SUM_BITS  : u32                     = FRAC_WIDTH + 5;
+    const EXP_BITS  : u32                     = EXP_WIDTH + 7;
+    var   normalized: logic<SUM_BITS>        ;
+    var   shift     : logic<$clog2(SUM_BITS)>;
+    inst normalize: fp_normalize #(
+        WIDTH: SUM_BITS,
+    ) (
+        i_sig  : i_magnitude,
+        o_sig  : normalized ,
+        o_shift: shift      ,
+    );
+
+    // Account for the spare carry position above the hidden bit.
+    let zero: logic = i_magnitude == 0;
+    assign o_sig  = {normalized[SUM_BITS - 1:2], normalized[1:0] != 0};
+    assign o_exp  = (i_exp as EXP_BITS) + 1 - (shift as EXP_BITS);
+    assign o_sign = if zero ? i_sign_zero : i_sign_larger;
+    assign o_zero = zero;
+}

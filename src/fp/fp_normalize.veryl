@@ -1,0 +1,24 @@
+// Left-justify a significand and count the shifts. WIDTH >= 2.
+// A zero significand passes through with shift count zero.
+module fp_normalize #(
+    param WIDTH: u32 = 24,
+) (
+    i_sig  : input  logic<WIDTH>        ,
+    o_sig  : output logic<WIDTH>        ,
+    o_shift: output logic<$clog2(WIDTH)>,
+) {
+    const LEVELS: u32                        = $clog2(WIDTH);
+    var   stage : logic<WIDTH>  [LEVELS + 1];
+    var   count : logic<LEVELS>             ;
+    assign stage[0] = i_sig;
+    for level in 0..LEVELS :normalize {
+        const INDEX   : u32          = LEVELS - 1 - level;
+        const DISTANCE: u32          = 1 << INDEX;
+        let   previous: logic<WIDTH> = stage[level];
+        let   shift   : logic        = previous[WIDTH - 1:WIDTH - DISTANCE] == '0;
+        assign count[INDEX]     = shift;
+        assign stage[level + 1] = if shift ? previous << DISTANCE : previous;
+    }
+    assign o_sig   = stage[LEVELS];
+    assign o_shift = if i_sig == '0 ? '0 : count;
+}

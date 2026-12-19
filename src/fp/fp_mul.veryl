@@ -1,0 +1,167 @@
+/// Combinational binary multiplication with an exact significand product.
+/// The result sign is the XOR of the operand signs except for NaNs.
+/// Signaling NaNs and zero times infinity set o_invalid.
+///
+/// Packed operands and result have 1 + EXP_WIDTH + FRAC_WIDTH bits.
+/// Fields are sign, exponent (2..=11 bits, bias 2**(EXP_WIDTH-1) - 1),
+/// and fraction (2..=52 bits). Supports gradual subnormals and rounds
+/// once to nearest, ties to even. Overflow gives signed infinity and
+/// sets o_overflow and o_inexact. Underflow requires an inexact result
+/// that is zero or subnormal after rounding. NaNs and invalid operations
+/// return a positive quiet NaN with just the high fraction bit set.
+pub module fp_mul #(
+    /// Named format from fp_pkg. Explicit width parameters override its defaults.
+    param FORMAT    : fp_pkg::fp = fp_pkg::FP32              ,
+    param EXP_WIDTH : u32        = fp_pkg::exp_width(FORMAT) ,
+    param FRAC_WIDTH: u32        = fp_pkg::frac_width(FORMAT),
+) (
+    a          : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    b          : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    o_result   : output logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    o_invalid  : output logic                            ,
+    o_overflow : output logic                            ,
+    o_underflow: output logic                            ,
+    o_inexact  : output logic                            ,
+) {
+    const PRECISION: u32                  = FRAC_WIDTH + 1;
+    var   sig_a    : logic<PRECISION>    ;
+    var   sig_b    : logic<PRECISION>    ;
+    var   exp_sum  : logic<EXP_WIDTH + 7>;
+    var   special  : logic<5>            ;
+    inst prepare: fp_mul_prepare #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        a                 ,
+        b                 ,
+        o_sig_a  : sig_a  ,
+        o_sig_b  : sig_b  ,
+        o_exp    : exp_sum,
+        o_special: special,
+    );
+
+    var product: logic<2 * PRECISION>;
+    inst multiply: mul_inferred #(
+        A_WIDTH: PRECISION,
+        B_WIDTH: PRECISION,
+    ) (
+        a: sig_a  ,
+        b: sig_b  ,
+        p: product,
+    );
+
+    var exponent   : signed logic<EXP_WIDTH + 7> ;
+    var significand: logic       <FRAC_WIDTH + 4>;
+    inst normalize: fp_mul_normalize #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_product: product    ,
+        i_exp    : exp_sum    ,
+        o_exp    : exponent   ,
+        o_sig    : significand,
+    );
+
+    inst pack: fp_round_pack #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_sign     : special[4] ,
+        i_exp      : exponent   ,
+        i_sig      : significand,
+        i_nan      : special[3] ,
+        i_inf      : special[2] ,
+        i_zero     : special[1] ,
+        o_result                ,
+        o_overflow              ,
+        o_underflow             ,
+        o_inexact               ,
+    );
+    assign o_invalid = special[0];
+}
+
+// Unpack both factors and precompute the biased exponent and exception bits.
+module fp_mul_prepare #(
+    param EXP_WIDTH : u32 = 8 ,
+    param FRAC_WIDTH: u32 = 23,
+) (
+    a        : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    b        : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    o_sig_a  : output logic<FRAC_WIDTH + 1>            ,
+    o_sig_b  : output logic<FRAC_WIDTH + 1>            ,
+    o_exp    : output logic<EXP_WIDTH + 7>             ,
+    o_special: output logic<5>                         ,
+) {
+    const EXP_BITS: u32              = EXP_WIDTH + 7;
+    var   exp_a   : logic<EXP_WIDTH>;
+    var   exp_b   : logic<EXP_WIDTH>;
+    var   zero_a  : logic           ;
+    var   zero_b  : logic           ;
+    var   inf_a   : logic           ;
+    var   inf_b   : logic           ;
+    var   nan_a   : logic           ;
+    var   nan_b   : logic           ;
+    var   snan_a  : logic           ;
+    var   snan_b  : logic           ;
+    inst unpack_a: fp_unpack #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_value: a      ,
+        o_exp  : exp_a  ,
+        o_sig  : o_sig_a,
+        o_zero : zero_a ,
+        o_inf  : inf_a  ,
+        o_nan  : nan_a  ,
+        o_snan : snan_a ,
+    );
+    inst unpack_b: fp_unpack #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_value: b      ,
+        o_exp  : exp_b  ,
+        o_sig  : o_sig_b,
+        o_zero : zero_b ,
+        o_inf  : inf_b  ,
+        o_nan  : nan_b  ,
+        o_snan : snan_b ,
+    );
+
+    const BIAS: logic<EXP_BITS> = ((1 << (EXP_WIDTH - 1)) - 1) as EXP_BITS;
+    assign o_exp = (exp_a as EXP_BITS) + (exp_b as EXP_BITS) - BIAS + 1;
+
+    let indeterminate: logic = (inf_a && zero_b) || (inf_b && zero_a);
+    // Both datapaths carry {sign, NaN, infinity, zero, invalid} with the significand.
+    assign o_special = {
+        a[msb] ^ b[msb], nan_a || nan_b || indeterminate, inf_a || inf_b, zero_a || zero_b,
+        snan_a || snan_b || indeterminate
+    };
+}
+
+// Left-justify the full-precision product, adjust the biased exponent,
+// and collapse the low bits into a sticky bit for the single final rounding.
+module fp_mul_normalize #(
+    param EXP_WIDTH : u32 = 8 ,
+    param FRAC_WIDTH: u32 = 23,
+) (
+    i_product: input  logic       <2 * (FRAC_WIDTH + 1)>,
+    i_exp    : input  logic       <EXP_WIDTH + 7>       ,
+    o_exp    : output signed logic<EXP_WIDTH + 7>       ,
+    o_sig    : output logic       <FRAC_WIDTH + 4>      ,
+) {
+    const EXP_BITS    : u32                         = EXP_WIDTH + 7;
+    const PRODUCT_BITS: u32                         = 2 * (FRAC_WIDTH + 1);
+    var   normalized  : logic<PRODUCT_BITS>        ;
+    var   shift       : logic<$clog2(PRODUCT_BITS)>;
+    inst normalize: fp_normalize #(
+        WIDTH: PRODUCT_BITS,
+    ) (
+        i_sig  : i_product ,
+        o_sig  : normalized,
+        o_shift: shift     ,
+    );
+    assign o_exp = i_exp - (shift as EXP_BITS);
+    let sticky: logic = normalized[FRAC_WIDTH - 2:0] != 0;
+    assign o_sig = {normalized[PRODUCT_BITS - 1:FRAC_WIDTH - 1], sticky};
+}

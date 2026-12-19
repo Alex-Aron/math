@@ -1,0 +1,272 @@
+// Connect both prototypes through generic bounds. Pack flags in the same
+// order as fp_test_case, including the unused divide-by-zero position.
+module fp_pipe_case::<ADD: pipe_fp_add_sub, MUL: pipe_fp_multiplier> #(
+    param EXP_WIDTH : u32 = 3,
+    param FRAC_WIDTH: u32 = 2,
+    param LATENCY   : u32 = 3,
+) (
+    clk       : input  clock                            ,
+    rst       : input  reset                            ,
+    i_valid   : input  logic                            ,
+    a         : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    b         : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    i_subtract: input  logic                            ,
+    o_valid   : output logic<2>                         ,
+    o_sum     : output logic<6 + EXP_WIDTH + FRAC_WIDTH>,
+    o_product : output logic<6 + EXP_WIDTH + FRAC_WIDTH>,
+) {
+    var valid    : logic<2>                             ;
+    var result   : logic<1 + EXP_WIDTH + FRAC_WIDTH> [2];
+    var invalid  : logic<2>                             ;
+    var overflow : logic<2>                             ;
+    var underflow: logic<2>                             ;
+    var inexact  : logic<2>                             ;
+    inst add: ADD #(
+        EXP_WIDTH : EXP_WIDTH ,
+        FRAC_WIDTH: FRAC_WIDTH,
+        LATENCY   : LATENCY   ,
+    ) (
+        clk                      ,
+        rst                      ,
+        i_valid                  ,
+        a                        ,
+        b                        ,
+        i_subtract               ,
+        o_valid    : valid[0]    ,
+        o_result   : result[0]   ,
+        o_invalid  : invalid[0]  ,
+        o_overflow : overflow[0] ,
+        o_underflow: underflow[0],
+        o_inexact  : inexact[0]  ,
+    );
+    inst multiply: MUL #(
+        EXP_WIDTH : EXP_WIDTH ,
+        FRAC_WIDTH: FRAC_WIDTH,
+        LATENCY   : LATENCY   ,
+    ) (
+        clk                      ,
+        rst                      ,
+        i_valid                  ,
+        a                        ,
+        b                        ,
+        o_valid    : valid[1]    ,
+        o_result   : result[1]   ,
+        o_invalid  : invalid[1]  ,
+        o_overflow : overflow[1] ,
+        o_underflow: underflow[1],
+        o_inexact  : inexact[1]  ,
+    );
+    assign o_valid   = valid;
+    assign o_sum     = {invalid[0], 1'b0, overflow[0], underflow[0], inexact[0], result[0]};
+    assign o_product = {invalid[1], 1'b0, overflow[1], underflow[1], inexact[1], result[1]};
+}
+
+#[test(test_fp_pipe)]
+module test_fp_pipe {
+    const CASES    : u32         = 6;
+    const DEPTHS   : u32 [CASES] = '{1, 2, 3, 4, 5, 8};
+    const MAX_DEPTH: u32         = 8;
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+    var a              : logic<6>                    ;
+    var b              : logic<6>                    ;
+    var i_subtract     : logic                       ;
+    var i_valid        : logic                       ;
+    var valid          : logic<2>         [CASES]    ;
+    var sum            : logic<11>        [CASES]    ;
+    var product        : logic<11>        [CASES]    ;
+    var ref_sum        : logic<11>                   ;
+    var ref_product    : logic<11>                   ;
+    var history_valid  : logic<MAX_DEPTH>            ;
+    var history_inputs : logic<13>        [MAX_DEPTH];
+    var history_sum    : logic<11>        [MAX_DEPTH];
+    var history_product: logic<11>        [MAX_DEPTH];
+
+    // test_fp_exhaustive checks these combinational outputs against the
+    // independent nearest-value oracle for every E3M2 input pair and mode.
+    inst reference: fp_test_case #(
+        EXP_WIDTH : 3,
+        FRAC_WIDTH: 2,
+    ) (
+        a                      ,
+        b                      ,
+        i_subtract             ,
+        sum       : ref_sum    ,
+        product   : ref_product,
+        quotient  : _          ,
+    );
+    for i in 0..CASES :depth {
+        inst pipe: fp_pipe_case::<fp_pipe_add_sub, fp_pipe_mul> #(
+            LATENCY: DEPTHS[i],
+        ) (
+            clk                   ,
+            rst                   ,
+            i_valid               ,
+            a                     ,
+            b                     ,
+            i_subtract            ,
+            o_valid   : valid[i]  ,
+            o_sum     : sum[i]    ,
+            o_product : product[i],
+        );
+    }
+
+    function flush () {
+        rst.assert();
+        history_valid = '0;
+        for i in 0..CASES {
+            $assert(valid[i] == 0, "FP reset latency=%d valid=%b", DEPTHS[i], valid[i]);
+        }
+    }
+
+    function cycle (
+        x       : input logic<6>,
+        y       : input logic<6>,
+        subtract: input logic   ,
+        sample  : input logic   ,
+    ) {
+        a          = x;
+        b          = y;
+        i_subtract = subtract;
+        i_valid    = sample;
+        clk.next();
+        for i in 1..MAX_DEPTH {
+            history_inputs[MAX_DEPTH - i]  = history_inputs[MAX_DEPTH - i - 1];
+            history_sum[MAX_DEPTH - i]     = history_sum[MAX_DEPTH - i - 1];
+            history_product[MAX_DEPTH - i] = history_product[MAX_DEPTH - i - 1];
+        }
+        history_valid      = (history_valid << 1) | (sample as MAX_DEPTH);
+        history_inputs[0]  = {subtract, x, y};
+        history_sum[0]     = ref_sum;
+        history_product[0] = ref_product;
+        for i in 0..CASES {
+            let stage: u32 = DEPTHS[i] - 1;
+            $assert(
+                valid[i] == {history_valid[stage] repeat 2},
+                "FP latency=%d expected valid=%b got=%b",
+                DEPTHS[i],
+                history_valid[stage],
+                valid[i],
+            );
+            if history_valid[stage] {
+                $assert(
+                    sum[i] == history_sum[stage] && product[i] == history_product[stage],
+                    "E3M2 latency=%d {sub,a,b}=%h expected add,mul=%h,%h got=%h,%h",
+                    DEPTHS[i],
+                    history_inputs[stage],
+                    history_sum[stage],
+                    history_product[stage],
+                    sum[i],
+                    product[i],
+                );
+            }
+        }
+    }
+
+    initial {
+        a          = '0;
+        b          = '0;
+        i_subtract = 0;
+        i_valid    = 0;
+        flush();
+        for i in 0..MAX_DEPTH {
+            cycle(29, i as 6, i as 1, 1);
+        }
+        flush();
+        for _i in 0..MAX_DEPTH {
+            cycle(0, 0, 0, 0);
+        }
+        for x in 0..64 {
+            for y in 0..64 {
+                cycle(x as 6, y as 6, 0, 1);
+                cycle(x as 6, y as 6, 1, 1);
+            }
+            cycle(28, 28, 1, 0);
+        }
+        for _i in 0..MAX_DEPTH {
+            cycle(0, 0, 0, 0);
+        }
+        $finish();
+    }
+}
+
+// Omit both valid ports and LATENCY. Each pair is a new binary16 operation
+// and each expected value packs {invalid, overflow, underflow, inexact, result}.
+#[test(test_fp_pipe_stream)]
+module test_fp_pipe_stream {
+    const COUNT  : u32                  = 8;
+    const X      : logic<16>    [COUNT] = '{
+        16'h3fff, 16'h0400, 16'h8000, 16'h8000, 16'h9c02, 16'h7bff, 16'h7c00, 16'h0400
+    };
+    const Y      : logic<16>    [COUNT] = '{
+        16'h1000, 16'h0407, 16'h0000, 16'h7c00, 16'h2200, 16'h7bff, 16'h7c00, 16'h3bff
+    };
+    const SUB    : logic<COUNT>         = 8'b0100_0110;
+    const SUM    : logic<20>    [COUNT] = '{
+        20'h14000, 20'h08007, 20'h08000, 20'h07c00, 20'h01ffe, 20'h57c00, 20'h87e00, 20'h13bff,
+    };
+    const PRODUCT: logic<20>    [COUNT] = '{
+        20'h013ff, 20'h30000, 20'h08000, 20'h87e00, 20'h38302, 20'h57c00, 20'h07c00, 20'h10400,
+    };
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+    var a         : logic<16>;
+    var b         : logic<16>;
+    var i_subtract: logic    ;
+    var sum       : logic<20>;
+    var product   : logic<20>;
+    inst add: fp_pipe_add_sub #(
+        EXP_WIDTH : 5 ,
+        FRAC_WIDTH: 10,
+    ) (
+        clk                   ,
+        rst                   ,
+        a                     ,
+        b                     ,
+        i_subtract            ,
+        o_result   : sum[15:0],
+        o_invalid  : sum[19]  ,
+        o_overflow : sum[18]  ,
+        o_underflow: sum[17]  ,
+        o_inexact  : sum[16]  ,
+    );
+    inst mul: fp_pipe_mul #(
+        EXP_WIDTH : 5 ,
+        FRAC_WIDTH: 10,
+    ) (
+        clk                       ,
+        rst                       ,
+        a                         ,
+        b                         ,
+        o_result   : product[15:0],
+        o_invalid  : product[19]  ,
+        o_overflow : product[18]  ,
+        o_underflow: product[17]  ,
+        o_inexact  : product[16]  ,
+    );
+    initial {
+        a          = '0;
+        b          = '0;
+        i_subtract = 0;
+        rst.assert();
+        for i in 0..(COUNT + 2) {
+            let index     : u32 = i % COUNT;
+            a          = X[index];
+            b          = Y[index];
+            i_subtract = SUB[index];
+            clk.next();
+            if i >= 2 {
+                $assert(
+                    sum == SUM[i - 2] && product == PRODUCT[i - 2],
+                    "binary16 stream pair=%d expected=%h,%h got=%h,%h",
+                    i - 2,
+                    SUM[i - 2],
+                    PRODUCT[i - 2],
+                    sum,
+                    product,
+                );
+            }
+        }
+        $finish();
+    }
+}

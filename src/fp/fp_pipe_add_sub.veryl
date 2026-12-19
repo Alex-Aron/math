@@ -1,0 +1,230 @@
+/// Fixed-latency binary addition or subtraction with the arithmetic and
+/// exception behavior of `fp_add_sub`. A high i_subtract selects a - b.
+/// Both operations round once to nearest, ties to even.
+///
+/// Operands and result use the same packed sign, exponent (2..=11 bits)
+/// and fraction (2..=52 bits) as `fp_add_sub`. An input sampled at edge n
+/// with i_valid high can be captured downstream at edge n + LATENCY.
+/// LATENCY must be at least 1. Accepts one input every cycle without stalls.
+/// Reset flushes pending results according to `[build].reset_type`.
+/// Result and exception flags are qualified by o_valid. Continuous streams
+/// may omit both valid ports and count clocks after reset.
+///
+/// At latency 1 only the output is registered. Latency 2 also registers the
+/// significand sum or difference. Latency 3 registers alignment and
+/// normalization, and latency 4 adds a cut after magnitude sorting. Latencies
+/// of 5 or more use all four cuts and delay the packed output for any
+/// remaining cycles.
+pub module fp_pipe_add_sub for pipe_fp_add_sub #(
+    /// Named format from fp_pkg. Explicit width parameters override its defaults.
+    param FORMAT    : fp_pkg::fp = fp_pkg::FP32              ,
+    param EXP_WIDTH : u32        = fp_pkg::exp_width(FORMAT) ,
+    param FRAC_WIDTH: u32        = fp_pkg::frac_width(FORMAT),
+    param LATENCY   : u32        = 3                         ,
+) (
+    clk        : input  clock                                   ,
+    rst        : input  reset                                   ,
+    i_valid    : input  logic                             = 1'b1,
+    a          : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>       ,
+    b          : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>       ,
+    i_subtract : input  logic                                   ,
+    o_valid    : output logic                             = _   ,
+    o_result   : output logic<1 + EXP_WIDTH + FRAC_WIDTH>       ,
+    o_invalid  : output logic                                   ,
+    o_overflow : output logic                                   ,
+    o_underflow: output logic                                   ,
+    o_inexact  : output logic                                   ,
+) {
+    const SORT_STAGES     : u32 = if LATENCY >= 4 ? 1 : 0;
+    const ALIGN_STAGES    : u32 = if LATENCY >= 3 ? 1 : 0;
+    const MAGNITUDE_STAGES: u32 = if LATENCY == 2 || LATENCY >= 5 ? 1 : 0;
+    const NORMALIZE_STAGES: u32 = if LATENCY >= 3 ? 1 : 0;
+    const OUTPUT_STAGES   : u32 = LATENCY - SORT_STAGES - ALIGN_STAGES - MAGNITUDE_STAGES - NORMALIZE_STAGES;
+
+    var larger     : logic<FRAC_WIDTH + 1>;
+    var smaller    : logic<FRAC_WIDTH + 1>;
+    var max_exp    : logic<EXP_WIDTH>     ;
+    var distance   : logic<EXP_WIDTH>     ;
+    var subtract   : logic                ;
+    var sign_larger: logic                ;
+    var sign_zero  : logic                ;
+    var invalid    : logic                ;
+    var nan        : logic                ;
+    var inf        : logic                ;
+    inst prepare: fp_add_prepare #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        a                         ,
+        b                         ,
+        i_subtract                ,
+        o_larger     : larger     ,
+        o_smaller    : smaller    ,
+        o_exp        : max_exp    ,
+        o_distance   : distance   ,
+        o_subtract   : subtract   ,
+        o_sign_larger: sign_larger,
+        o_sign_zero  : sign_zero  ,
+        o_invalid    : invalid    ,
+        o_nan        : nan        ,
+        o_inf        : inf        ,
+    );
+    var sorted_larger     : logic<FRAC_WIDTH + 1>;
+    var sorted_smaller    : logic<FRAC_WIDTH + 1>;
+    var sorted_max_exp    : logic<EXP_WIDTH>     ;
+    var sorted_distance   : logic<EXP_WIDTH>     ;
+    var sorted_subtract   : logic                ;
+    var sorted_sign_larger: logic                ;
+    var sorted_sign_zero  : logic                ;
+    var sorted_invalid    : logic                ;
+    var sorted_nan        : logic                ;
+    var sorted_inf        : logic                ;
+    var sorted_valid      : logic                ;
+    inst register_sort: fp_pipe_reg #(
+        WIDTH : 2 * (FRAC_WIDTH + 1) + 2 * EXP_WIDTH + 7,
+        STAGES: SORT_STAGES                             ,
+    ) (
+        clk     ,
+        rst     ,
+        i_data: {larger, smaller, max_exp, distance, subtract, sign_larger, sign_zero, invalid, nan, inf, i_valid},
+        o_data: {
+            sorted_larger, sorted_smaller, sorted_max_exp, sorted_distance, sorted_subtract, sorted_sign_larger,
+            sorted_sign_zero, sorted_invalid, sorted_nan, sorted_inf, sorted_valid
+        },
+    );
+
+    var aligned: logic<FRAC_WIDTH + 4>;
+    inst align: fp_add_align #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_smaller : sorted_smaller ,
+        i_distance: sorted_distance,
+        o_aligned : aligned        ,
+    );
+    var aligned_larger     : logic<FRAC_WIDTH + 1>;
+    var aligned_smaller    : logic<FRAC_WIDTH + 4>;
+    var aligned_max_exp    : logic<EXP_WIDTH>     ;
+    var aligned_subtract   : logic                ;
+    var aligned_sign_larger: logic                ;
+    var aligned_sign_zero  : logic                ;
+    var aligned_invalid    : logic                ;
+    var aligned_nan        : logic                ;
+    var aligned_inf        : logic                ;
+    var aligned_valid      : logic                ;
+    inst register_align: fp_pipe_reg #(
+        WIDTH : 2 * FRAC_WIDTH + EXP_WIDTH + 12,
+        STAGES: ALIGN_STAGES                   ,
+    ) (
+        clk     ,
+        rst     ,
+        i_data: {
+            sorted_larger, aligned, sorted_max_exp, sorted_subtract, sorted_sign_larger, sorted_sign_zero,
+            sorted_invalid, sorted_nan, sorted_inf, sorted_valid
+        },
+        o_data: {
+            aligned_larger, aligned_smaller, aligned_max_exp, aligned_subtract, aligned_sign_larger, aligned_sign_zero,
+            aligned_invalid, aligned_nan, aligned_inf, aligned_valid
+        },
+    );
+
+    var magnitude: logic<FRAC_WIDTH + 5>;
+    inst add_magnitude: fp_add_magnitude #(
+        FRAC_WIDTH  ,
+    ) (
+        i_larger   : aligned_larger  ,
+        i_aligned  : aligned_smaller ,
+        i_subtract : aligned_subtract,
+        o_magnitude: magnitude       ,
+    );
+    var summed_magnitude  : logic<FRAC_WIDTH + 5>;
+    var summed_max_exp    : logic<EXP_WIDTH>     ;
+    var summed_sign_larger: logic                ;
+    var summed_sign_zero  : logic                ;
+    var summed_invalid    : logic                ;
+    var summed_nan        : logic                ;
+    var summed_inf        : logic                ;
+    var summed_valid      : logic                ;
+    inst register_magnitude: fp_pipe_reg #(
+        WIDTH : FRAC_WIDTH + EXP_WIDTH + 11,
+        STAGES: MAGNITUDE_STAGES           ,
+    ) (
+        clk     ,
+        rst     ,
+        i_data: {
+            magnitude, aligned_max_exp, aligned_sign_larger, aligned_sign_zero, aligned_invalid, aligned_nan,
+            aligned_inf, aligned_valid
+        },
+        o_data: {
+            summed_magnitude, summed_max_exp, summed_sign_larger, summed_sign_zero, summed_invalid, summed_nan,
+            summed_inf, summed_valid
+        },
+    );
+
+    var sig     : logic       <FRAC_WIDTH + 4>;
+    var exponent: signed logic<EXP_WIDTH + 7> ;
+    var sign    : logic                       ;
+    var zero    : logic                       ;
+    inst normalize: fp_add_normalize #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_magnitude  : summed_magnitude  ,
+        i_exp        : summed_max_exp    ,
+        i_sign_larger: summed_sign_larger,
+        i_sign_zero  : summed_sign_zero  ,
+        o_sig        : sig               ,
+        o_exp        : exponent          ,
+        o_sign       : sign              ,
+        o_zero       : zero              ,
+    );
+    var normalized_sig     : logic       <FRAC_WIDTH + 4>;
+    var normalized_exponent: signed logic<EXP_WIDTH + 7> ;
+    var normalized_sign    : logic                       ;
+    var normalized_zero    : logic                       ;
+    var normalized_invalid : logic                       ;
+    var normalized_nan     : logic                       ;
+    var normalized_inf     : logic                       ;
+    var normalized_valid   : logic                       ;
+    inst register_normalize: fp_pipe_reg #(
+        WIDTH : FRAC_WIDTH + EXP_WIDTH + 17,
+        STAGES: NORMALIZE_STAGES           ,
+    ) (
+        clk                                                                                      ,
+        rst                                                                                      ,
+        i_data: {sig, exponent, sign, zero, summed_invalid, summed_nan, summed_inf, summed_valid},
+        o_data: {
+            normalized_sig, normalized_exponent, normalized_sign, normalized_zero, normalized_invalid, normalized_nan,
+            normalized_inf, normalized_valid
+        },
+    );
+
+    var result   : logic<1 + EXP_WIDTH + FRAC_WIDTH>;
+    var overflow : logic                            ;
+    var underflow: logic                            ;
+    var inexact  : logic                            ;
+    inst pack: fp_round_pack #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_sign     : normalized_sign    ,
+        i_exp      : normalized_exponent,
+        i_sig      : normalized_sig     ,
+        i_nan      : normalized_nan     ,
+        i_inf      : normalized_inf     ,
+        i_zero     : normalized_zero    ,
+        o_result   : result             ,
+        o_overflow : overflow           ,
+        o_underflow: underflow          ,
+        o_inexact  : inexact            ,
+    );
+    inst register_output: fp_pipe_reg #(
+        WIDTH : 1 + EXP_WIDTH + FRAC_WIDTH + 5,
+        STAGES: OUTPUT_STAGES                 ,
+    ) (
+        clk                                                                                 ,
+        rst                                                                                 ,
+        i_data: {result, normalized_invalid, overflow, underflow, inexact, normalized_valid},
+        o_data: {o_result, o_invalid, o_overflow, o_underflow, o_inexact, o_valid},
+    );
+}

@@ -1,0 +1,60 @@
+// Round one normalized significand (hidden bit, fraction, guard, round,
+// sticky) at its signed biased exponent. Extra exponent bits cover both
+// the product exponent and normalization of two 52-bit fractions.
+module fp_round_pack #(
+    param EXP_WIDTH : u32 = 8 ,
+    param FRAC_WIDTH: u32 = 23,
+) (
+    i_sign     : input  logic                                   ,
+    i_exp      : input  signed logic<EXP_WIDTH + 7>             ,
+    i_sig      : input  logic       <FRAC_WIDTH + 4>            ,
+    i_nan      : input  logic                                   ,
+    i_inf      : input  logic                                   ,
+    i_zero     : input  logic                                   ,
+    o_result   : output logic       <1 + EXP_WIDTH + FRAC_WIDTH>,
+    o_overflow : output logic                                   ,
+    o_underflow: output logic                                   ,
+    o_inexact  : output logic                                   ,
+) {
+    const EW     : u32                           = EXP_WIDTH + 7;
+    const SW     : u32                           = FRAC_WIDTH + 4;
+    const MAX_EXP: logic<EXP_WIDTH>              = '1;
+    const QUIET  : logic<FRAC_WIDTH>             = (1 as FRAC_WIDTH) << (FRAC_WIDTH - 1);
+    const ZERO   : logic<FRAC_WIDTH + EXP_WIDTH> = '0;
+    const NO_FRAC: logic<FRAC_WIDTH>             = '0;
+
+    // Shift before rounding, so ties on either side of the smallest
+    // normal number are resolved at the final precision.
+    let tiny    : logic     = i_exp[msb] || i_exp == 0;
+    let distance: logic<EW> = if tiny ? (1 as EW) - i_exp : '0;
+    var sig     : logic<SW>;
+    inst denormalize: fp_shift_right #(
+        WIDTH      : SW,
+        SHIFT_WIDTH: EW,
+    ) (
+        i_sig            ,
+        i_shift: distance,
+        o_sig  : sig     ,
+    );
+
+    let increment: logic                 = sig[2] && (sig[1:0] != 0 || sig[3]);
+    let rounded  : logic<FRAC_WIDTH + 2> = {1'b0, sig[SW - 1:3]} + (increment as (FRAC_WIDTH + 2));
+    // For a tiny input the hidden bit becomes one on promotion to
+    // minimum normal. Otherwise a carry increments the normal exponent.
+    let exponent: logic<EW> = if tiny ? (rounded[FRAC_WIDTH] as EW) : i_exp + (rounded[msb] as EW);
+    let special : logic     = i_nan || i_inf || i_zero;
+    let overflow: logic     = !special && exponent >= (MAX_EXP as EW);
+    let inexact : logic     = !special && (overflow || sig[2:0] != 0);
+    assign o_overflow  = overflow;
+    assign o_underflow = inexact && exponent == 0;
+    assign o_inexact   = inexact;
+    assign o_result    = if i_nan ?
+        {1'b0, MAX_EXP, QUIET}
+    : if i_inf || overflow ?
+        {i_sign, MAX_EXP, NO_FRAC}
+    : if i_zero ?
+        {i_sign, ZERO}
+    :
+        {i_sign, exponent[EXP_WIDTH - 1:0], rounded[FRAC_WIDTH - 1:0]}
+    ;
+}

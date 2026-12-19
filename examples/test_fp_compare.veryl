@@ -1,0 +1,127 @@
+#[test(test_fp_compare)]
+module test_fp_compare {
+    inst clock_gen: $tb::clock_gen;
+
+    // Tiny format: EXP_WIDTH=2, FRAC_WIDTH=2 (5-bit packed FP, 32 values, 1024 pairs).
+    var tiny_a        : logic<5>;
+    var tiny_b        : logic<5>;
+    var tiny_lt       : logic   ;
+    var tiny_eq       : logic   ;
+    var tiny_gt       : logic   ;
+    var tiny_unordered: logic   ;
+    var tiny_invalid  : logic   ;
+
+    inst dut_tiny: fp_compare #(
+        EXP_WIDTH : 2,
+        FRAC_WIDTH: 2,
+    ) (
+        a          : tiny_a        ,
+        b          : tiny_b        ,
+        o_lt       : tiny_lt       ,
+        o_eq       : tiny_eq       ,
+        o_gt       : tiny_gt       ,
+        o_unordered: tiny_unordered,
+        o_invalid  : tiny_invalid  ,
+    );
+
+    // Default binary32 format: EXP_WIDTH=8, FRAC_WIDTH=23.
+    var f32_a        : logic<32>;
+    var f32_b        : logic<32>;
+    var f32_lt       : logic    ;
+    var f32_eq       : logic    ;
+    var f32_gt       : logic    ;
+    var f32_unordered: logic    ;
+    var f32_invalid  : logic    ;
+
+    inst dut_f32: fp_compare (
+        a          : f32_a        ,
+        b          : f32_b        ,
+        o_lt       : f32_lt       ,
+        o_eq       : f32_eq       ,
+        o_gt       : f32_gt       ,
+        o_unordered: f32_unordered,
+        o_invalid  : f32_invalid  ,
+    );
+
+    const F32_COUNT: u32                   = 20;
+    const F32_VALS : logic<32> [F32_COUNT] = '{
+        32'hFF80_0000, // -inf
+        32'hFF7F_FFFF, // -max_normal
+        32'hBFC0_0000, // -1.5
+        32'hBF80_0000, // -1.0
+        32'h8080_0000, // -min_normal
+        32'h807F_FFFF, // -max_subnormal
+        32'h8000_0001, // -min_subnormal
+        32'h8000_0000, // -0.0
+        32'h0000_0000, // +0.0
+        32'h0000_0001, // +min_subnormal
+        32'h007F_FFFF, // +max_subnormal
+        32'h0080_0000, // +min_normal
+        32'h3F80_0000, // +1.0
+        32'h3FC0_0000, // +1.5
+        32'h7F7F_FFFF, // +max_normal
+        32'h7F80_0000, // +inf
+        32'h7FC0_0000, // +qNaN canonical
+        32'hFFC0_0001, // -qNaN payload
+        32'h7F80_0001, // +sNaN low bit
+        32'hFFBF_FFFF // -sNaN high payload
+    };
+    // Rank orders non-NaN values; -0.0 and +0.0 share rank 7. Indices >= 16 are NaN.
+    const F32_RANKS: i32 [F32_COUNT] = '{0, 1, 2, 3, 4, 5, 6, 7, 7, 8, 9, 10, 11, 12, 13, 14, -1, -1, -1, -1};
+
+    // Express finite E2M2 values in quarters. Give infinity a rank
+    // beyond the largest finite magnitude, and handle NaNs separately.
+    const QUARTERS: i32 [16] = '{0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 0, 0, 0};
+
+    function reference (
+        x        : input i32  ,
+        y        : input i32  ,
+        unordered: input logic,
+        invalid  : input logic,
+    ) -> logic<5> {
+        return {invalid, unordered, !unordered && x <: y, !unordered && x == y, !unordered && x >: y};
+    }
+
+    initial {
+        for i in 0..32 {
+            for j in 0..32 {
+                tiny_a = i as 5;
+                tiny_b = j as 5;
+                clock_gen.next();
+                let ax      : u32      = i % 16;
+                let by      : u32      = j % 16;
+                let x       : i32      = if i >= 16 ? -QUARTERS[ax] : QUARTERS[ax];
+                let y       : i32      = if j >= 16 ? -QUARTERS[by] : QUARTERS[by];
+                let expected: logic<5> = reference(x, y, ax >: 12 || by >: 12, ax == 13 || by == 13);
+                let actual  : logic<5> = {tiny_invalid, tiny_unordered, tiny_lt, tiny_eq, tiny_gt};
+                $assert(
+                    actual == expected,
+                    "E2M2 compare a=%h b=%h expected=%b got=%b",
+                    tiny_a,
+                    tiny_b,
+                    expected,
+                    actual,
+                );
+            }
+        }
+
+        for i in 0..F32_COUNT {
+            for j in 0..F32_COUNT {
+                f32_a = F32_VALS[i];
+                f32_b = F32_VALS[j];
+                clock_gen.next();
+                let expected: logic<5> = reference(F32_RANKS[i], F32_RANKS[j], i >= 16 || j >= 16, i >= 18 || j >= 18);
+                let actual  : logic<5> = {f32_invalid, f32_unordered, f32_lt, f32_eq, f32_gt};
+                $assert(
+                    actual == expected,
+                    "binary32 compare a=%h b=%h expected=%b got=%b",
+                    f32_a,
+                    f32_b,
+                    expected,
+                    actual,
+                );
+            }
+        }
+        $finish();
+    }
+}

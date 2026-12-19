@@ -1,15 +1,59 @@
 # math
 
-`math` is a Veryl arithmetic RTL library for comparing hardware architectures with a common arithmetic contract.
+`math` is a [Veryl](https://veryl-lang.org/) library of synthesizable arithmetic circuits. Swap a ripple adder for a parallel-prefix adder without changing the operands, result width, or test vectors. Use the [Sky130 estimates](#sky130-estimates) to compare power, performance, and area (PPA) for specific configurations.
+
+## Getting started
+
+The [CI workflow](.github/workflows/verify.yml) uses **Veryl 0.23.0**. Choose one dependency in your project's `Veryl.toml`.
+
+**Released version.** [Veryl.pub](Veryl.pub) records 0.2.1 as the latest release.
 
 ```toml
 [dependencies]
-math = { github = "Alex-Aron/math", version = "=0.1.0" }
+math = { github = "Alex-Aron/math", version = "=0.2.1" }
 ```
+
+**Local checkout.** Use a path dependency for [floating point](#binary-floating-point) and the Veryl synthesis fixes for `add_carry_skip` and `div_restoring`. These changes postdate 0.2.1 even though [Veryl.toml](Veryl.toml) still lists that version. This example assumes sibling project directories.
+
+```toml
+[dependencies]
+math = { path = "../math" }
+```
+
+### Select an architecture
+
+This eight-bit adder keeps the carry in bit 8. Change `KIND` to `adder_kind::RIPPLE` to switch architectures at elaboration.
+
+```veryl
+import math::adder_pkg::adder_kind;
+
+module add_bytes (
+    a     : input  logic<8>,
+    b     : input  logic<8>,
+    cin   : input  logic   ,
+    result: output logic<9>,
+) {
+    inst add: math::full_add #( WIDTH: 8, KIND: adder_kind::KOGGE_STONE ) ( a, b, cin, result );
+}
+```
+
+### Choose an interface
+
+| Operation | Combinational | Fixed latency | Ready/valid |
+| --- | --- | --- | --- |
+| [Addition and subtraction](#combinational-adders) | `comb_adder`, `full_add`, `add_sub`, [`compressor_3_2`](#primitives) | — | — |
+| [Integer multiplication](#integer-multipliers) | `comb_multiplier`, `full_mul` | `pipe_multiplier`, `mul_registered` | `iter_multiplier` |
+| [Division and square root](#division-fixed-point-and-dsp) | `sqrt_digit_by_digit` | — | `iter_divider` |
+| [Fixed point and DSP](#fixed-point-and-dsp) | `fixed_rescale`, `sum_wallace`, `mac`, `dot_product` | — | — |
+| [Binary floating point](#binary-floating-point) | `fp_add_sub`, `fp_mul`, `fp_div`, `fp_compare` | `pipe_fp_add_sub`, `pipe_fp_multiplier` | — |
+
+Names starting with `comb_`, `pipe_`, or `iter_` are prototypes for generic consumers. Instantiate a concrete module such as `math::add_ripple` directly or pass it to a generic consumer. Use positive word widths and term counts. Check parameter ranges at the call site because elaboration catches only some invalid configurations.
+
+For other workflows, see [SystemVerilog integration](#systemverilog-integration), [API documentation](#api-documentation), [verification and synthesis](#verification-and-synthesis), and the [contributor guide](AGENTS.md).
 
 ## Combinational adders
 
-[`comb_adder`](src/add/comb_adder.veryl) defines the shared combinational interface. `WIDTH` defaults to 16 and must be at least 1. `a` and `b` are unsigned `WIDTH`-bit operands and `cin` is a one-bit carry-in. The `WIDTH`-bit `sum` and one-bit `cout` together represent the full unsigned result `a + b + cin`. `cout` is the high bit of that result.
+[`math::comb_adder`](src/add/comb_adder.veryl) takes two unsigned `WIDTH`-bit operands and a one-bit `cin`. `WIDTH` defaults to 16. The low `WIDTH` bits of `a + b + cin` appear on `sum`. The high bit `cout` reports unsigned carry. For signed overflow, use `add_sub`.
 
 | Module | Architecture |
 | --- | --- |
@@ -22,23 +66,18 @@ math = { github = "Alex-Aron/math", version = "=0.1.0" }
 | [`math::add_carry_select`](src/add/add_carry_select.veryl) | Four-bit blocks that precompute both carry-in cases above the first block |
 | [`math::add_carry_skip`](src/add/add_carry_skip.veryl) | Four-bit ripple blocks with a carry bypass when every bit propagates |
 
-A consumer can instantiate an implementation directly.
+Instantiate a concrete adder to get separate `sum` and `cout` ports.
 
 ```veryl
-inst add: math::add_ripple #(WIDTH: 8) (a, b, cin, sum, cout);
+inst add: math::add_ripple #( WIDTH: 8 ) ( a, b, cin, sum, cout );
 ```
 
-Use [`math::full_add`](src/add/full_add.veryl) to select any built-in architecture and get a single `WIDTH + 1`-bit result with carry-out in the high bit. `KIND` defaults to `INFERRED`. Selection occurs at elaboration.
+Both wrappers use [`math::adder_pkg::adder_kind`](src/add/adder_pkg.veryl) for `KIND`, which defaults to `INFERRED`.
 
-```veryl
-import math::adder_pkg::adder_kind;
+- [`math::full_add`](src/add/full_add.veryl) packs `cout` above `sum` in a `WIDTH + 1`-bit `result`.
+- [`math::add_sub`](src/add/add_sub.veryl) computes `a + b + i_cin` when `i_subtract` is low and `a - b - i_cin` when high. `i_cin` defaults to zero. `o_result` wraps to `WIDTH` bits. `o_carry` reports carry on addition and `o_borrow` reports borrow on subtraction. The inactive flag is zero. `o_overflow` reports signed overflow in either mode.
 
-inst add: math::full_add #( WIDTH: 8, KIND: adder_kind::KOGGE_STONE ) ( a, b, cin, result );
-```
-
-Reusable consumers can take the implementation as a generic argument bounded by `math::comb_adder`. The [benchmark project](bench/adder/src/bench_adder.veryl) uses this pattern for all eight implementations, for example `adder::<math::add_brent_kung, 16>`. A new architecture can implement the prototype and plug into the same consumer.
-
-[`math::add_sub`](src/add/add_sub.veryl) reuses the selectable adder for both `a + b + i_cin` and `a - b - i_cin`. The result wraps to `WIDTH` bits. `o_carry` indicates unsigned carry on addition, `o_borrow` indicates unsigned borrow on subtraction, and `o_overflow` indicates two's-complement overflow in either mode.
+The [adder benchmark](bench/adder/src/bench_adder.veryl) accepts any implementation of `math::comb_adder` as a generic argument, for example `adder::<math::add_brent_kung, 16>`.
 
 ## Primitives
 
@@ -46,7 +85,9 @@ Reusable consumers can take the implementation as a generic argument bounded by 
 
 ## Integer multipliers
 
-All multipliers share independent positive operand widths defaulting to 16. [`comb_multiplier`](src/mul/comb/comb_multiplier.veryl), [`pipe_multiplier`](src/mul/registered/pipe_multiplier.veryl), and [`iter_multiplier`](src/mul/iter_mul/iter_multiplier.veryl) define the combinational, fixed-latency, and ready/valid contracts for direct instantiation or generic bounds. The named `A_SIGNED` and `B_SIGNED` parameters default to `false` and independently select two’s-complement interpretation. The exact product `p` has `A_WIDTH + B_WIDTH` bits and is interpreted as signed when either operand is signed.
+All integer multipliers return the exact `A_WIDTH + B_WIDTH`-bit product on `p`. The two widths default to 16 each. `A_SIGNED` and `B_SIGNED` independently select two's-complement interpretation and default to `false`. Treat the product as signed if either operand is signed.
+
+The [multiplier benchmark](bench/mul/src/bench_mul.veryl) shows how to use [`math::comb_multiplier`](src/mul/comb/comb_multiplier.veryl), [`math::pipe_multiplier`](src/mul/registered/pipe_multiplier.veryl), and [`math::iter_multiplier`](src/mul/iter_mul/iter_multiplier.veryl) as generic bounds. The standalone `mul_registered` wrapper adds a `KIND` parameter and is instantiated directly.
 
 | Module | Contract | Architecture |
 | --- | --- | --- |
@@ -55,12 +96,12 @@ All multipliers share independent positive operand widths defaulting to 16. [`co
 | [`math::mul_wallace`](src/mul/comb/mul_wallace.veryl) | Combinational | Radix-2 Wallace carry-save tree |
 | [`math::mul_dadda`](src/mul/comb/mul_dadda.veryl) | Combinational | Radix-2 Dadda column reduction tree |
 | [`math::mul_booth4`](src/mul/comb/mul_booth4.veryl) | Combinational | Modified radix-4 Booth recoding with Wallace reduction |
-| [`math::mul_registered`](src/mul/registered/mul_registered.veryl) | Fixed latency (`LATENCY >= 1`) | Registered product from any `mul_kind` |
-| [`math::mul_pipe_inferred`](src/mul/registered/mul_pipe_inferred.veryl) | Fixed latency (`LATENCY >= 1`) | Registered inferred product |
-| [`math::mul_pipe_wallace`](src/mul/registered/mul_pipe_wallace.veryl) | Fixed latency (`LATENCY >= 1`) | Wallace carry-save levels split across register stages |
-| [`math::mul_iter_shift_add`](src/mul/iter_mul/mul_iter_shift_add.veryl) | Ready/valid iterative | Shift-and-add (`B_WIDTH` compute cycles) |
+| [`math::mul_registered`](src/mul/registered/mul_registered.veryl) | Fixed latency | Registered product from any `mul_kind` |
+| [`math::mul_pipe_inferred`](src/mul/registered/mul_pipe_inferred.veryl) | Fixed latency | Registered inferred product |
+| [`math::mul_pipe_wallace`](src/mul/registered/mul_pipe_wallace.veryl) | Fixed latency | Wallace carry-save levels split across register stages |
+| [`math::mul_iter_shift_add`](src/mul/iter_mul/mul_iter_shift_add.veryl) | Ready/valid | Shift-and-add (`B_WIDTH` compute cycles) |
 
-Instantiate an implementation directly, or use [`math::full_mul`](src/mul/comb/full_mul.veryl) with `mul_pkg::mul_kind` to select a built-in combinational architecture at elaboration. `KIND` defaults to `INFERRED`. This example multiplies a signed 16-bit operand by an unsigned 8-bit operand and produces a signed 24-bit product.
+Instantiate an implementation directly, or use [`math::full_mul`](src/mul/comb/full_mul.veryl) with [`math::mul_pkg::mul_kind`](src/mul/comb/mul_pkg.veryl) to select a built-in combinational architecture at elaboration. `KIND` defaults to `INFERRED`. This example multiplies a signed 16-bit operand by an unsigned 8-bit operand and produces a signed 24-bit product.
 
 ```veryl
 import math::mul_pkg::mul_kind;
@@ -74,11 +115,16 @@ module mixed_product (
 }
 ```
 
-The array reduces radix-2 partial products in a carry-save chain. Wallace compresses available triples of rows in parallel. Dadda reduces individual columns to predetermined height targets. The three radix-2 architectures share the signed partial-product generator. Booth recodes overlapping triplets of multiplier bits and reduces the resulting rows and sign corrections in a carry-save tree. [Wallace and Dadda reduction](https://www.ece.ucdavis.edu/~vojin/CLASSES/EEC280/Fall99/Arith-Chapter-v6.PDF)
+The array, Wallace, and Dadda implementations share the [radix-2 partial product generator](src/mul/comb/mul_radix2.veryl). The array reduces rows in a chain. [Wallace and Dadda](https://www.ece.ucdavis.edu/~vojin/CLASSES/EEC280/Fall99/Arith-Chapter-v6.PDF) use different reduction schedules. Wallace compresses triples of rows in parallel. Dadda reduces columns to successive height targets. Booth recodes overlapping triplets of multiplier bits before reducing the rows and sign corrections.
 
-`mul_registered` accepts one input per cycle. A downstream register can capture an input sampled at edge `n` at edge `n + LATENCY`. `LATENCY` defaults to 1, which registers the complete product once. Additional stages delay the product and valid bit together. The full multiplication remains in the first stage. `mul_pipe_inferred` uses the same pipeline with the inferred implementation and satisfies the `pipe_multiplier` prototype. `mul_pipe_wallace` implements the same timing contract and distributes the carry-save levels and final addition across register stages. Stages beyond the available split points delay the final product. At each split, an elaboration-time mask keeps constant columns out of the intermediate registers.
+### Fixed-latency multipliers
 
-For a continuous stream, omit `i_valid` and `o_valid`. The input defaults high and the output is left open. Start capturing results `LATENCY` clocks after the first sample after reset. Connect the valid ports to track bubbles when inputs are intermittent. This instance uses Dadda with the default 16-bit operands and three product registers. [Veryl port defaults](https://doc.veryl-lang.org/book/05_language_reference/07_module.html#default-value-of-port)
+All three accept one input per cycle without backpressure. `LATENCY` defaults to 1 and must be positive. A sample accepted at edge `n` with `i_valid` high can be captured with `o_valid` high at edge `n + LATENCY`. Reset flushes pending samples.
+
+- `mul_registered` and `mul_pipe_inferred` compute the entire product in the first stage. Extra registers delay the product and valid bit together.
+- `mul_pipe_wallace` splits the carry-save levels and final addition across stages. Intermediate registers store only potentially variable columns. Extra stages beyond the available split points delay the product.
+
+For a continuous stream, Veryl lets you [omit both valid ports](https://doc.veryl-lang.org/book/05_language_reference/07_module.html#default-value-of-port). The input defaults high and the output is left open. Count `LATENCY` clocks from the first sample after reset. This instance uses three output registers with the default 16-bit operands.
 
 ```veryl
 import math::mul_pkg::mul_kind;
@@ -86,41 +132,202 @@ import math::mul_pkg::mul_kind;
 inst product: math::mul_registered #( LATENCY: 3, KIND: mul_kind::DADDA ) ( clk, rst, a, b, p );
 ```
 
-`iter_multiplier` accepts operands when the input `i_valid` and output `o_ready` are high at a sampling edge. It transfers a product when the output `o_valid` and input `i_ready` are high. `mul_iter_shift_add` consumes `B_WIDTH` compute cycles after acceptance. It shifts the multiplier and partial product through a single register and uses an `A_WIDTH + 1`-bit adder. When `B_SIGNED` is set, the last step subtracts the contribution of the sign bit. The earliest output transfer is `B_WIDTH + 1` cycles after the input transfer, and the minimum initiation interval is `B_WIDTH + 2`. Data and `o_valid` hold while stalled. Both sequential interfaces use Veryl’s generic `reset` type (governed by `[build].reset_type`) to flush transactions.
+### Iterative multiplication and division
 
-The [registered multiplier WaveDrom example](src/mul/registered/mul_pipe_inferred.veryl) shows back-to-back inputs and a bubble. The [iterative example](src/mul/iter_mul/mul_iter_shift_add.veryl) shows computation, stalls, and output transfer. Both render on their generated API pages.
+Both iterative units accept operands on an edge with `i_valid && o_ready` and transfer a result on an edge with `o_valid && i_ready`. While stalled, they hold `o_valid`, data, and any flags stable. Reset discards pending transactions. All clocked modules use Veryl's `reset` type governed by `[build].reset_type`.
+
+| Module | First possible output for input at edge `n` | Minimum cycles between inputs |
+| --- | --- | ---: |
+| `mul_iter_shift_add` | `n + B_WIDTH + 1` | `B_WIDTH + 2` |
+| `div_restoring` | `n + WIDTH + 1` | `WIDTH + 2` |
+
+`mul_iter_shift_add` processes one bit of `b` per cycle with an `A_WIDTH + 1`-bit adder. It subtracts the last contribution when `B_SIGNED` is set. Putting the narrower factor on `b` reduces compute cycles.
+
+The generated API pages include timing diagrams for [pipeline bubbles](src/mul/registered/mul_pipe_inferred.veryl) and [iterative stalls](src/mul/iter_mul/mul_iter_shift_add.veryl).
 
 ## Division, fixed point, and DSP
 
-| Module | Contract |
+### Integer division and square root
+
+[`math::div_restoring`](src/div/div_restoring.veryl) implements [`math::iter_divider`](src/div/iter_divider.veryl). Operands `a` and `b`, quotient `q`, and remainder `r` each have `WIDTH` bits (default 16). `SIGNED` defaults to `false`. Exceptions use the same [ready/valid timing](#iterative-multiplication-and-division) as ordinary division.
+
+| Case | Quotient `q` | Remainder `r` | Flag raised |
+| --- | --- | --- | --- |
+| Ordinary division | `a / b` rounded toward zero | `a - q*b`, with the sign of `a` when nonzero | None |
+| `b = 0` | All ones | `a` | `o_div_zero` |
+| Signed minimum divided by −1 | Signed minimum | Zero | `o_overflow` |
+
+[`math::sqrt_digit_by_digit`](src/sqrt/sqrt_digit_by_digit.veryl) computes the unsigned floor square root combinationally. `o_root` has `ceil(WIDTH/2)` bits. The exact `WIDTH`-bit remainder `o_remainder` equals `a - o_root²`.
+
+### Fixed point and DSP
+
+These combinational modules operate on integer encodings. An integer `x` with `FRAC` fractional bits represents `x * 2^(-FRAC)`.
+
+| Module | Result |
 | --- | --- |
-| [`math::div_restoring`](src/div/div_restoring.veryl) | Implements the [`math::iter_divider`](src/div/iter_divider.veryl) ready/valid interface with `WIDTH`-bit quotient and remainder. Signed division rounds toward zero. Divide by zero returns all ones for the quotient and the dividend for the remainder. Signed minimum divided by -1 returns the signed minimum and zero. Each case sets its own exception flag. The earliest output transfer is `WIDTH + 1` cycles after input transfer. |
-| [`math::sqrt_digit_by_digit`](src/sqrt/sqrt_digit_by_digit.veryl) | Combinational unsigned floor square root with a `ceil(WIDTH/2)`-bit root and an exact `WIDTH`-bit remainder `a - root²`. |
-| [`math::fixed_rescale`](src/fixed/fixed_rescale.veryl) | Combinational conversion between scaled integer formats. Input and output signedness and fractional widths are independent. [`math::fixed_pkg::round_kind`](src/fixed/fixed_pkg.veryl) selects truncation toward zero, floor, or nearest-even. Overflow describes the rounded integer before clamping or wrapping. |
-| [`math::sum_wallace`](src/reduce/sum_wallace.veryl) | Combinational signed or unsigned sum of `COUNT` terms, with `WIDTH + ceil(log2(COUNT))` output bits. |
-| [`math::mac`](src/dsp/mac.veryl) | Combinational accumulator step `i_acc + a*b`, with `ACC_WIDTH >= A_WIDTH + B_WIDTH`. The result wraps to `ACC_WIDTH` bits and flags overflow. Feed the result back through a register to retain state. |
-| [`math::dot_product`](src/dsp/dot_product.veryl) | Combinational sum of `COUNT` products with selectable multipliers and Wallace reduction. All `A_WIDTH + B_WIDTH + ceil(log2(COUNT))` bits are retained. |
+| [`math::sum_wallace`](src/reduce/sum_wallace.veryl) | `o_sum` holds the sum of `COUNT` terms in `WIDTH + ceil(log2(COUNT))` bits. `SIGNED` applies to every term. |
+| [`math::mac`](src/dsp/mac.veryl) | `o_acc` holds `i_acc + a*b` wrapped to `ACC_WIDTH` bits. `o_overflow` flags an out-of-range sum. Register the output externally to accumulate across cycles. |
+| [`math::dot_product`](src/dsp/dot_product.veryl) | `o_sum` holds the full sum of `COUNT` products in `A_WIDTH + B_WIDTH + ceil(log2(COUNT))` bits. |
+| [`math::fixed_rescale`](src/fixed/fixed_rescale.veryl) | `o_result` holds the rounded value in `O_WIDTH` bits. `o_overflow` reports overflow before saturation or wrapping. |
+
+`mac` and `dot_product` select a multiplier with `KIND`. Both default to unsigned 8 × 8 products and use signed results when either input is signed. The MAC accumulator follows the same signedness. `ACC_WIDTH` defaults to the full product width and must be at least that wide.
+
+`fixed_rescale` sets input and output signedness independently with `I_SIGNED` and `O_SIGNED`. Each fraction count (`I_FRAC`, `O_FRAC`) ranges from zero through its word width. [`math::fixed_pkg::round_kind`](src/fixed/fixed_pkg.veryl) selects `TRUNCATE` toward zero, `FLOOR` toward negative infinity, or `NEAREST_EVEN` (default). `SATURATE` defaults to `true`. Set it to `false` to wrap.
 
 For a fixed-point dot product, use the integer encodings as operands. A signed 8-bit input with 7 fractional bits multiplied by a signed 8-bit coefficient with 6 fractional bits produces a product with 13 fractional bits. Four terms produce an 18-bit sum with the same 13 fractional bits. The converter below reduces the sum to a signed 8-bit output with 7 fractional bits, rounding to nearest even once and saturating.
 
 ```veryl
 module scaled_dot (
-    a: input logic<8> [4],
-    b: input logic<8> [4],
-    o_result: output logic<8>,
-    o_overflow: output logic,
+    a         : input  logic<8> [4],
+    b         : input  logic<8> [4],
+    o_result  : output logic<8>    ,
+    o_overflow: output logic       ,
 ) {
     var sum: logic<18>;
-    inst dot: math::dot_product #(A_WIDTH: 8, B_WIDTH: 8, COUNT: 4, A_SIGNED: true, B_SIGNED: true) (
-        a, b, o_sum: sum,
+    inst dot: math::dot_product #(
+        A_WIDTH : 8   ,
+        B_WIDTH : 8   ,
+        COUNT   : 4   ,
+        A_SIGNED: true,
+        B_SIGNED: true,
+    ) (
+        a         ,
+        b         ,
+        o_sum: sum,
     );
     inst quantize: math::fixed_rescale #(
-        I_WIDTH: 18, O_WIDTH: 8, I_FRAC: 13, O_FRAC: 7, I_SIGNED: true, O_SIGNED: true,
-    ) (i_value: sum, o_result, o_overflow);
+        I_WIDTH : 18  ,
+        O_WIDTH : 8   ,
+        I_FRAC  : 13  ,
+        O_FRAC  : 7   ,
+        I_SIGNED: true,
+        O_SIGNED: true,
+    ) (
+        i_value   : sum,
+        o_result       ,
+        o_overflow     ,
+    );
 }
 ```
 
-Supply parameters in their documented ranges. Positive widths, positive term counts, valid fractional widths and `LATENCY >= 1` are caller requirements. Veryl 0.23.0 can diagnose some resulting invalid shapes during elaboration, and the library expects callers to validate their parameter values.
+## Binary floating point
+
+Floating-point modules use the `fp_` prefix directly under `math::`. For example, `math::add_sub` and `math::fp_add_sub` both use `i_subtract` to select subtraction. The integer unit wraps its result and reports carry, borrow, and overflow. The floating-point unit rounds to the selected format and reports floating-point exceptions.
+
+Each combinational floating-point operation has one implementation. `FORMAT` selects the number representation. Integer wrappers such as `full_mul` use `KIND` to select a hardware architecture. Both `fp_mul` and `fp_pipe_mul` use [`mul_inferred`](src/mul/comb/mul_inferred.veryl) internally for the unsigned significand product.
+
+### Formats
+
+The four combinational modules and two [pipelines](#floating-point-pipelines) take a `FORMAT` parameter of type [`math::fp_pkg::fp`](src/fp/fp_pkg.veryl). Operands and arithmetic results pack the sign, biased exponent, and stored fraction from most to least significant bit.
+
+| Format in `math::fp_pkg` | Packed signal type | Total bits | Exponent bits | Fraction bits |
+| --- | --- | ---: | ---: | ---: |
+| `FP16` | `fp16` | 16 | 5 | 10 |
+| `BF16` | `bf16` | 16 | 8 | 7 |
+| `FP32` (default) | `fp32` | 32 | 8 | 23 |
+| `FP64` | `fp64` | 64 | 11 | 52 |
+
+Use the uppercase constant to select the arithmetic and the lowercase alias to declare packed signals. FP16 and BF16 both occupy 16 bits, so the port width alone cannot select the format.
+
+```veryl
+module bfloat_product (
+    a          : input  math::fp_pkg::bf16,
+    b          : input  math::fp_pkg::bf16,
+    o_result   : output math::fp_pkg::bf16,
+    o_invalid  : output logic             ,
+    o_overflow : output logic             ,
+    o_underflow: output logic             ,
+    o_inexact  : output logic             ,
+) {
+    inst product: math::fp_mul #(
+        FORMAT: math::fp_pkg::BF16,
+    ) (
+        a            ,
+        b            ,
+        o_result     ,
+        o_invalid    ,
+        o_overflow   ,
+        o_underflow  ,
+        o_inexact    ,
+    );
+}
+```
+
+For a configurable wrapper, declare `param FORMAT: math::fp_pkg::fp = math::fp_pkg::FP32`, size signals with `logic<math::fp_pkg::width(FORMAT)>`, and pass `FORMAT` to each instance. See the [generic pipeline example](examples/test_fp_formats.veryl).
+
+For custom formats, set `EXP_WIDTH` (2–11) and `FRAC_WIDTH` (2–52). Each explicit width overrides the corresponding default from `FORMAT`. The packed width is `1 + EXP_WIDTH + FRAC_WIDTH`. When overriding a width, size the ports from the effective widths.
+
+### Combinational operations
+
+| Module | Operation |
+| --- | --- |
+| [`math::fp_add_sub`](src/fp/fp_add_sub.veryl) | `a + b` when `i_subtract` is low, `a - b` when high. Exact cancellation gives +0. Two negative zeros after applying the operation give −0. |
+| [`math::fp_mul`](src/fp/fp_mul.veryl) | `a * b` using the full significand product. For non-NaN results, the sign is the XOR of the inputs, including zero and infinity. |
+| [`math::fp_div`](src/fp/fp_div.veryl) | `a / b` using unrolled restoring division. The sign follows the same XOR rule. A finite nonzero dividend over zero returns signed infinity and sets `o_div_zero`. Infinity over zero returns signed infinity without raising this flag. |
+| [`math::fp_compare`](src/fp/fp_compare.veryl) | Exactly one of `o_lt`, `o_eq`, `o_gt`, and `o_unordered` is high. Signed zeros compare equal. Either NaN makes the comparison unordered. |
+
+### Encoding and exceptions
+
+For exponent field `e` and fraction field `f`, let `bias = 2^(EXP_WIDTH - 1) - 1` and `t = f / 2^FRAC_WIDTH`. Normal magnitudes are `(1 + t) * 2^(e - bias)`. An exponent of zero gives `t * 2^(1 - bias)`, including signed zero and subnormals. An all-ones exponent denotes infinity when the fraction is zero. Otherwise it denotes a NaN, quiet when the high fraction bit is set and signaling when clear.
+
+Arithmetic rounds once to nearest, breaking ties toward even. Overflow returns signed infinity and sets both `o_overflow` and `o_inexact`. Otherwise `o_inexact` reports finite rounding loss. `o_underflow` requires both inexactness and a zero exponent after rounding. Exact subnormals raise no flags. Flags belong to the same operation as the result. In a pipeline, read them with `o_valid` high.
+
+All six modules set `o_invalid` for a signaling NaN. Invalid arithmetic also includes opposite infinities in an effective sum, zero times infinity, zero divided by zero, and infinity divided by infinity. Invalid arithmetic and NaN inputs produce a positive quiet NaN with only the high fraction bit set. The library implements this specific rounding and NaN policy and makes no IEEE 754 conformance claim.
+
+This binary16 example exposes all result and exception bits. The divider is fully combinational, so its critical path includes every quotient stage.
+
+```veryl
+inst quotient: math::fp_div #(
+    FORMAT: math::fp_pkg::FP16,
+) (
+    a            ,
+    b            ,
+    o_result     ,
+    o_invalid    ,
+    o_div_zero   ,
+    o_overflow   ,
+    o_underflow  ,
+    o_inexact    ,
+);
+```
+
+### Floating-point pipelines
+
+[`math::fp_pipe_add_sub`](src/fp/fp_pipe_add_sub.veryl) implements [`math::pipe_fp_add_sub`](src/fp/pipe_fp_add_sub.veryl). [`math::fp_pipe_mul`](src/fp/fp_pipe_mul.veryl) implements [`math::pipe_fp_multiplier`](src/fp/pipe_fp_multiplier.veryl). Each accepts **one operation per clock**. The result and four exception flags match the corresponding combinational module bit for bit. The adder samples `i_subtract` with the operands, so successive inputs can alternate between addition and subtraction.
+
+`LATENCY` defaults to 3 and must be at least 1. A sample accepted with `i_valid` high at edge `n` can be captured downstream with `o_valid` high at edge `n + LATENCY`. For example, with the default latency, samples at edges 0, 1, and 3 produce transfers at edges 3, 4, and 6. The bubble at edge 2 reappears at edge 5. Reset discards all pending samples. There is no backpressure. Continuous streams may omit both valid ports and count clocks after reset.
+
+This instance uses the default binary32 format.
+
+```veryl
+inst product: math::fp_pipe_mul #(
+    LATENCY: 3,
+) (
+    clk          ,
+    rst          ,
+    i_valid      ,
+    a            ,
+    b            ,
+    o_valid      ,
+    o_result     ,
+    o_invalid    ,
+    o_overflow   ,
+    o_underflow  ,
+    o_inexact    ,
+);
+```
+
+All configurations register the rounded result. The table shows the **additional internal registers** selected at elaboration.
+
+| `LATENCY` | Add/subtract registers after | Multiply registers after |
+| ---: | --- | --- |
+| 1 | None | None |
+| 2 | Significand addition or subtraction | Full significand product |
+| 3 | Alignment, normalization | Full product, normalization |
+| 4 | Magnitude sorting, alignment, normalization | Unpacking, full product, normalization |
+| 5 | Magnitude sorting, alignment, significand arithmetic, normalization | Same as 4, plus one output delay |
+
+Beyond five cycles for addition or four for multiplication, extra registers delay the result and flags. The inferred significand multiplier itself occupies one stage. The [pipeline estimates](#floating-point-pipeline-estimates) compare latency settings.
 
 ## SystemVerilog integration
 
@@ -133,7 +340,9 @@ verilator --binary --timing --top-module registered_mul_tb -F math.f ../../examp
 obj_dir/Vregistered_mul_tb
 ```
 
-The [example](examples/systemverilog/registered_mul_tb.sv) instantiates `math_mul_registered` with a mixed-sign Dadda datapath. This build uses an active-low asynchronous reset. Connect `i_valid` explicitly in SystemVerilog, or tie it to `1'b1` for a continuous stream. The Veryl default is applied at Veryl instantiation sites.
+The [example](examples/systemverilog/registered_mul_tb.sv) compares mixed-sign products from registered Dadda and pipelined Wallace and checks a combinational Booth product. This build uses an active-low asynchronous reset. Connect `i_valid` explicitly in SystemVerilog, or tie it to `1'b1` for a continuous stream. The Veryl default is applied at Veryl instantiation sites.
+
+For floating point, compile `math_fp_pkg` before its consumers as listed in `math.f`. Use named parameter overrides because `FORMAT` precedes `EXP_WIDTH` and `FRAC_WIDTH`.
 
 ## API documentation
 
@@ -144,23 +353,63 @@ python3 scripts/build_docs.py
 python3 -m http.server --bind 127.0.0.1 --directory doc 8000
 ```
 
-Open [the local docs](http://127.0.0.1:8000/) and expand **Modules**. The sidebar and module index group adders, multipliers, division, square roots, fixed point, reductions, DSP, and primitives. Multipliers are grouped by timing contract. `veryl doc` generates the standard Veryl layout used by the registry. [Veryl documentation guide](https://doc.veryl-lang.org/book/06_development_environment/10_documentation.html) · [Registry workflow](https://github.com/veryl-lang/registry)
+Open [the local docs](http://127.0.0.1:8000/) and expand **Modules**. The sidebar and module index group adders, multipliers, division, square roots, fixed point, floating point, reductions, DSP, and primitives. Multipliers are grouped by timing contract. `veryl doc` generates the standard Veryl layout used by the registry. [Veryl documentation guide](https://doc.veryl-lang.org/book/06_development_environment/10_documentation.html) · [Registry workflow](https://github.com/veryl-lang/registry)
 
 ## Verification and synthesis
 
-Run the full synthesis matrix and optionally use Yosys to prove all seven structural 16-bit adders equivalent to the inferred adder. The Yosys check builds SystemVerilog in a temporary directory.
+### Local checks
+
+Run these checks from the repository root with Veryl 0.23.0 and Python 3.10+.
 
 ```sh
-python3 scripts/bench.py --output target/ppa --yosys
+veryl fmt --check
+veryl check
+veryl test --seed 42
+veryl test --4state --seed 42
+veryl build
+python3 -B scripts/test_bench.py
 ```
 
-The matrix compares unsigned 8-, 16-, and 32-bit adders and multipliers, signed-by-unsigned 16×8 multipliers, matched two-cycle 8×8 and 16×16 Wallace and inferred pipelines, and separate signed and unsigned iterative multipliers at both widths. It also includes one smoke top for each other operation family. Use `--match pipe_wallace` to run a subset. Select a new output directory for each run. `report.json` records the Git revision and dirty state, a SHA-256 digest of the RTL files concatenated in path order, tool version, configuration, parameters, commands, and run status. Each raw tool report and diagnostic log lives under `raw/`. Compare results within a timing category and use an implementation tool for physical PPA.
+| Check | Coverage |
+| --- | --- |
+| [Adders](examples/test_add.veryl) and [compressor](examples/test_compressor_3_2.veryl) | All operands and carry inputs at widths 1–4, directed and seeded cases up to 64 bits, and all eight compressor inputs. |
+| [Multiplication](examples/test_mul_comb.veryl) and [sequential timing](examples/test_mul_seq.veryl) | Four signedness combinations across 15 width pairs, exhaustive 3 × 5 tests for every `full_mul` choice, pipeline delays, bubbles, iterative stalls, and reset. |
+| [Integer operations](examples/test_integer.veryl) and [fixed point and DSP](examples/test_fixed_dsp.veryl) | Carry, borrow, overflow, division exceptions, square-root bounds, rounding, saturation, reductions, and accumulation. |
+| [Floating-point arithmetic](examples/test_fp.veryl) and [comparison](examples/test_fp_compare.veryl) | Exhaustive six-bit arithmetic and five-bit comparisons plus binary32 cases. Run all floating-point tests with `veryl test --seed 42 -t test_fp`. |
+| [Floating-point formats](examples/test_fp_formats.veryl) | Checks all four preset widths and interprets the same input bits as FP16 and BF16 through direct and generic instances. |
+| [Floating-point pipelines](examples/test_fp_pipe.veryl) | Exhaustive six-bit streams at latencies 1, 2, 3, 4, 5, and 8, with bubbles, reset in flight, and directed binary16 cases using the default valid ports. Run `veryl test --seed 42 -t test_fp_pipe`. |
+| [Synthesis regressions](scripts/test_bench.py) | Carry-skip sums and carries, signed divider exceptions and backpressure, binary16 arithmetic, comparisons and exception flags, Wallace register counts, dot-product connectivity, and runner error handling. |
 
-Run `python3 -B scripts/test_bench.py` to check benchmark error handling, register counts in the two-cycle 16×16 Wallace pipeline, and the four-lane `dot_product_8` gate connections. Veryl 0.23.0 synthesis can drop lanes when a generated multiplier drives an array element directly. The test traces all 64 input bits from the 18 sum outputs in the gate dump. A passing RTL simulation alone cannot detect this failure.
+The gate tests use the [exact rational reference](scripts/test_fp.py) for binary16. Run `python3 scripts/test_fp.py` with Python 3.10+ and Icarus Verilog to check generated SystemVerilog across seven formats, including the three-cycle add, subtract, and multiply streams. This wider check runs separately from CI.
 
-Run `veryl check`, `veryl test --seed 42`, `veryl build`, and `veryl doc` from the project root. The [adder test](examples/test_add.veryl) uses a shared generic harness and a widened reference. It exhausts all operand pairs and carry inputs for widths 1 through 4 and runs directed and seeded vectors across 16 widths up to 64. The [compressor test](examples/test_compressor_3_2.veryl) covers all eight input patterns.
+[CI](.github/workflows/verify.yml) also checks formatting and analysis in both benchmark projects, builds the grouped API docs, and exports SystemVerilog. Verilator 5.054 lints a signed 64 × 64 Wallace pipeline and runs the [multiplier integration test](#systemverilog-integration).
 
-The benchmark tops bind identical 16-bit interfaces with all inputs and outputs exposed. Run them from the project root with Veryl 0.23.0.
+### Veryl 0.23.0 synthesis caveats
+
+In the gate dump, an inline `'1` can become the integer `1` in a comparison or conditional result. The affected modules use explicitly sized constants. A generated multiplier driving an array element directly can also lose lanes. The gate tests trace all 64 input bits from the 18 outputs of `dot_product_8`. Native simulation alone missed these issues.
+
+### Synthesis matrix
+
+```sh
+python3 scripts/bench.py --output target/ppa
+```
+
+Choose a new output directory for each run. Add `--match pipe_wallace` for a subset or `--match fp_` for floating point. Use `--match fp_pipe_` for just the binary16 and binary32 latency sweeps. Add `--yosys` to check all seven structural 16-bit adders against the inferred adder using generated SystemVerilog in a temporary directory.
+
+The [runner](scripts/bench.py) generates a temporary project with a path dependency on this checkout.
+
+| Family | Configurations |
+| --- | --- |
+| Combinational integer | 8-, 16-, and 32-bit unsigned adders and equal-width multipliers, plus signed × unsigned 16 × 8 multipliers |
+| Sequential integer multiplication | 8 × 8 and 16 × 16, unsigned two-cycle pipelines and output-registered Wallace, signed and unsigned shift-and-add |
+| Floating point | Binary16 and binary32 add/subtract and multiply, combinational and at latencies 1–5. Binary16 also covers division and comparison. |
+| Other smoke tests | Add/subtract, restoring division, square root, rescaling, Wallace sum, MAC, and dot product |
+
+`report.json` records the Git revision and dirty state, a SHA-256 digest of RTL files concatenated in path order, tool version, configuration, parameters, commands, and run status. Each raw tool report and diagnostic log lives under `raw/`. Compare results within a timing category and use an implementation tool for physical PPA.
+
+### Individual benchmark tops
+
+Start each block in the repository root. The [adder tops](bench/adder/src/bench_adder.veryl) expose all inputs and outputs on identical 16-bit interfaces.
 
 ```sh
 cd bench/adder
@@ -173,11 +422,10 @@ veryl synth --quiet --top bench_compressor_3_2 --format json > target/smoke/comp
 
 The ripple baseline uses inline full-adder equations. A trial that instantiated `compressor_3_2` at each ripple stage passed simulation and Yosys equivalence, but Veryl 0.23.0 reported only two cells for that 16-bit design. The standalone compressor has its own synthesis top.
 
-The [multiplier tests](examples/test_mul_comb.veryl) check all four signedness combinations against widened multiplication across 15 width pairs, including exhaustive small cases. They also exhaust all inputs for every `full_mul` choice at 3 × 5 bits. CI runs the native suite in two-state and four-state modes, checks both benchmark projects, and runs the exported SystemVerilog smoke test with Verilator 5.054. The [sequential tests](examples/test_mul_seq.veryl) verify pipeline delays and bubbles, iterative transfer timing and stalls, and reset during pending work.
-
-The [multiplier benchmark project](bench/mul/src/bench_mul.veryl) binds implementations through all three multiplier prototypes (`comb_multiplier`, `pipe_multiplier`, and `iter_multiplier`). From that project's directory, these runs produce comparable unsigned 8 × 8 combinational estimates and separate reports for the sequential implementations.
+The [multiplier benchmark project](bench/mul/src/bench_mul.veryl) binds implementations through all three multiplier prototypes (`comb_multiplier`, `pipe_multiplier`, and `iter_multiplier`). From the repository root, these runs produce comparable unsigned 8 × 8 combinational estimates and separate reports for the sequential implementations.
 
 ```sh
+cd bench/mul
 mkdir -p target/smoke
 for impl in inferred array wallace dadda booth4 pipe_inferred registered_wallace pipe_wallace iter_shift_add; do
     veryl synth --quiet --top "bench_mul_${impl}_8" --format json > "target/smoke/${impl}.json"
@@ -186,7 +434,7 @@ done
 
 ### Sky130 estimates
 
-These results use Veryl 0.23.0. The estimator uses `sky130_fd_sc_hd` at `tt_025C_1v80` with an FO4 approximation and zero wire load. Power assumes 100 MHz and 0.10 switching activity. Area, delay, and power are tool estimates for these benchmark configurations. [Veryl synthesizer](https://doc.veryl-lang.org/book/06_development_environment/17_synthesizer.html)
+These results use Veryl 0.23.0 with the [synthesis matrix](#synthesis-matrix). The RTL SHA-256 prefix in `report.json` is `14feae1e2c02`. The estimator uses `sky130_fd_sc_hd` at `tt_025C_1v80` with an FO4 approximation and zero wire load. Power assumes 100 MHz and 0.10 switching activity. Area, delay, and power are tool estimates for these benchmark configurations. [Veryl synthesizer](https://doc.veryl-lang.org/book/06_development_environment/17_synthesizer.html)
 
 #### 16-bit combinational adders
 
@@ -199,7 +447,7 @@ These results use Veryl 0.23.0. The estimator uses `sky130_fd_sc_hd` at `tt_025C
 | `add_sklansky` | 81 | 651.25 | 0.74 | 7.562 |
 | `add_han_carlson` | 85 | 666.25 | 0.70 | 7.714 |
 | `add_carry_select` | 72 | 715.00 | 1.09 | 7.946 |
-| `add_carry_skip` | 72 | 575.00 | 2.32 | 6.530 |
+| `add_carry_skip` | 60 | 545.00 | 2.32 | 6.313 |
 
 The inferred adder had the shortest estimated delay, and ripple had the lowest estimated area and power. The carry-skip estimate exceeded ripple on all three metrics. Its longest reported path passed through local ripple stages and bypass multiplexers.
 
@@ -225,6 +473,21 @@ The array had the lowest estimated area and power. Wallace and Dadda had shorter
 | `mul_iter_shift_add` | 10 | 30 | 1663.75 | 0.73 | 96.006 |
 
 Delay is the estimated critical path within a clock cycle. The reported power assumes the same clock and activity for each implementation. Energy per multiplication also depends on the transaction rate and workload.
+
+#### Floating-point pipeline estimates
+
+These binary32 tops expose all flags and valid ports. All accept one independent operation per clock. Latency 1 registers the combinational result and provides the baseline. The table reports the estimated longest path within one cycle.
+
+| Operation | Latency (cycles) | Flip-flops | Area (µm²) | Delay (ns) | Power (µW) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Add/subtract | 1 | 37 | 14297.50 | 9.57 | 259.674 |
+| Add/subtract | 2 | 79 | 15245.00 | 6.30 | 377.410 |
+| Add/subtract | 3 | 151 | 16865.00 | 4.15 | 579.211 |
+| Multiply | 1 | 37 | 33087.50 | 9.89 | 472.050 |
+| Multiply | 2 | 106 | 34642.50 | 6.91 | 665.467 |
+| Multiply | 3 | 154 | 35725.00 | 4.15 | 800.019 |
+
+In this sweep, latencies 4 and 5 added registers and left the estimated delay at 4.15 ns. A shorter path can support a faster clock. At the same clock rate, each configuration has the same peak throughput, and a dependent operation still waits for its input.
 
 #### Wallace pipeline register counts
 

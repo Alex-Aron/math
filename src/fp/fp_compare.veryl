@@ -1,0 +1,76 @@
+/// Combinational quiet floating-point comparison.
+///
+/// Compares two packed binary floating-point operands `a` and `b` with
+/// `EXP_WIDTH` exponent bits (legal `2..=11`, default `8`) and `FRAC_WIDTH`
+/// fraction bits (legal `2..=52`, default `23`).
+///
+/// Exactly one of `o_lt`, `o_eq`, `o_gt`, and `o_unordered` is asserted for any
+/// input pair. Signed zeros (`+0` and `-0`) compare equal. If either operand is
+/// NaN, `o_unordered` is asserted alone (`o_lt`, `o_eq`, and `o_gt` are low).
+/// `o_invalid` is asserted if and only if at least one operand is a signaling
+/// NaN.
+pub module fp_compare #(
+    /// Named format from fp_pkg. Explicit width parameters override its defaults.
+    param FORMAT    : fp_pkg::fp = fp_pkg::FP32              ,
+    param EXP_WIDTH : u32        = fp_pkg::exp_width(FORMAT) ,
+    param FRAC_WIDTH: u32        = fp_pkg::frac_width(FORMAT),
+) (
+    /// First packed floating-point operand.
+    a: input logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Second packed floating-point operand.
+    b: input logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// High when `a < b` (both non-NaN).
+    o_lt: output logic,
+    /// High when `a == b` (both non-NaN; `+0 == -0`).
+    o_eq: output logic,
+    /// High when `a > b` (both non-NaN).
+    o_gt: output logic,
+    /// High when either operand is NaN.
+    o_unordered: output logic,
+    /// High when either operand is a signaling NaN.
+    o_invalid: output logic,
+) {
+    var a_zero: logic;
+    var a_nan : logic;
+    var a_snan: logic;
+    var b_zero: logic;
+    var b_nan : logic;
+    var b_snan: logic;
+    inst unpack_a: fp_unpack #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_value: a     ,
+        o_exp  : _     ,
+        o_sig  : _     ,
+        o_zero : a_zero,
+        o_inf  : _     ,
+        o_nan  : a_nan ,
+        o_snan : a_snan,
+    );
+    inst unpack_b: fp_unpack #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_value: b     ,
+        o_exp  : _     ,
+        o_sig  : _     ,
+        o_zero : b_zero,
+        o_inf  : _     ,
+        o_nan  : b_nan ,
+        o_snan : b_snan,
+    );
+
+    // Encoded magnitudes are monotone through infinity. For distinct
+    // negative operands the same comparison has the opposite meaning.
+    const MAG_BITS: u32   = EXP_WIDTH + FRAC_WIDTH;
+    let   ordered : logic = !(a_nan || b_nan);
+    let   equal   : logic = a == b || (a_zero && b_zero);
+    let   smaller : logic = a[MAG_BITS - 1:0] <: b[MAG_BITS - 1:0];
+    let   less    : logic = if a[msb] != b[msb] ? a[msb] : a[msb] ^ smaller;
+    assign o_unordered = !ordered;
+    assign o_invalid   = a_snan || b_snan;
+    assign o_eq        = ordered && equal;
+    assign o_lt        = ordered && !equal && less;
+    assign o_gt        = ordered && !equal && !less;
+}

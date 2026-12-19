@@ -1,0 +1,246 @@
+// Pack {invalid, divide by zero, overflow, underflow, inexact, result}
+// for the same checks across operations and formats.
+module fp_test_case #(
+    param EXP_WIDTH : u32 = 8 ,
+    param FRAC_WIDTH: u32 = 23,
+) (
+    a         : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    b         : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    i_subtract: input  logic                            ,
+    sum       : output logic<6 + EXP_WIDTH + FRAC_WIDTH>,
+    product   : output logic<6 + EXP_WIDTH + FRAC_WIDTH>,
+    quotient  : output logic<6 + EXP_WIDTH + FRAC_WIDTH>,
+) {
+    const WIDTH    : u32              = 1 + EXP_WIDTH + FRAC_WIDTH;
+    var   result   : logic<WIDTH> [3];
+    var   invalid  : logic<3>        ;
+    var   div_zero : logic           ;
+    var   overflow : logic<3>        ;
+    var   underflow: logic<3>        ;
+    var   inexact  : logic<3>        ;
+
+    inst add: fp_add_sub #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        a                        ,
+        b                        ,
+        i_subtract               ,
+        o_result   : result[0]   ,
+        o_invalid  : invalid[0]  ,
+        o_overflow : overflow[0] ,
+        o_underflow: underflow[0],
+        o_inexact  : inexact[0]  ,
+    );
+    inst mul: fp_mul #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        a                        ,
+        b                        ,
+        o_result   : result[1]   ,
+        o_invalid  : invalid[1]  ,
+        o_overflow : overflow[1] ,
+        o_underflow: underflow[1],
+        o_inexact  : inexact[1]  ,
+    );
+    inst div: fp_div #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        a                        ,
+        b                        ,
+        o_result   : result[2]   ,
+        o_invalid  : invalid[2]  ,
+        o_div_zero : div_zero    ,
+        o_overflow : overflow[2] ,
+        o_underflow: underflow[2],
+        o_inexact  : inexact[2]  ,
+    );
+    assign sum      = {invalid[0], 1'b0, overflow[0], underflow[0], inexact[0], result[0]};
+    assign product  = {invalid[1], 1'b0, overflow[1], underflow[1], inexact[1], result[1]};
+    assign quotient = {invalid[2], div_zero, overflow[2], underflow[2], inexact[2], result[2]};
+}
+
+#[test(test_fp_exhaustive)]
+module test_fp_exhaustive {
+    inst clk: $tb::clock_gen;
+    var a         : logic<6> ;
+    var b         : logic<6> ;
+    var i_subtract: logic    ;
+    var sum       : logic<11>;
+    var product   : logic<11>;
+    var quotient  : logic<11>;
+    inst dut: fp_test_case #( EXP_WIDTH: 3, FRAC_WIDTH: 2 ) ( a, b, i_subtract, sum, product, quotient );
+
+    // E3M2 magnitudes in units of 1/16. Include a hypothetical next
+    // normal (16) so that the midpoint at 15 rounds up to infinity.
+    const UNITS: i32 [29] = '{
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256,
+    };
+
+    function nearest (
+        negative   : input logic,
+        numerator  : input i32  ,
+        denominator: input i32  ,
+    ) -> logic<11> {
+        // Minimize the exact distance by cross multiplication, choosing
+        // the even encoding at equal distance. No floating-point shifts.
+        var best    : u32;
+        var distance: i32;
+        best     = 0;
+        distance = numerator;
+        for k in 1..29 {
+            let delta: i32 = UNITS[k] * denominator - numerator;
+            let error: i32 = if delta <: 0 ? -delta : delta;
+            if error <: distance || (error == distance && k % 2 == 0) {
+                distance = error;
+                best     = k;
+            }
+        }
+        let overflow: logic = best == 28;
+        let inexact : logic = overflow || distance != 0;
+        return {2'b00, overflow, best <: 4 && inexact, inexact, negative, best as 5};
+    }
+
+    initial {
+        for x in 0..64 {
+            for y in 0..64 {
+                a       = x as 6;
+                b       = y as 6;
+                let ax     : u32       = x % 32;
+                let by     : u32       = y % 32;
+                let sign   : logic     = a[5] ^ b[5];
+                let inf    : logic<11> = {5'b0, sign, 5'd28};
+                let zero   : logic<11> = {5'b0, sign, 5'd0};
+                let nan    : logic<11> = {ax == 29 || by == 29, 4'b0, 6'd30};
+                let invalid: logic<11> = {5'b10000, 6'd30};
+                for mode in 0..2 {
+                    i_subtract = mode as 1;
+                    clk.next();
+                    let neg_b            : logic     = b[5] ^ i_subtract;
+                    var expected_sum     : logic<11>;
+                    var expected_product : logic<11>;
+                    var expected_quotient: logic<11>;
+                    if ax >: 28 || by >: 28 {
+                        expected_sum      = nan;
+                        expected_product  = nan;
+                        expected_quotient = nan;
+                    } else if ax == 28 || by == 28 {
+                        let negate           : logic = if ax == 28 ? a[5] : neg_b;
+                        expected_sum      = if ax == by && a[5] != neg_b ? invalid : {5'b0, negate, 5'd28};
+                        expected_product  = if ax == 0 || by == 0 ? invalid : inf;
+                        expected_quotient = if ax == by ? invalid : if ax == 28 ? inf : zero;
+                    } else {
+                        let m               : i32   = UNITS[ax];
+                        let n               : i32   = UNITS[by];
+                        let total           : i32   = (if a[5] ? -m : m) + (if neg_b ? -n : n);
+                        let negate          : logic = total <: 0 || (total == 0 && a[5] && neg_b);
+                        expected_sum     = nearest(negate, if total <: 0 ? -total : total, 1);
+                        expected_product = nearest(sign, m * n, 16);
+                        if n == 0 {
+                            expected_quotient = if m == 0 ? invalid : {5'b01000, sign, 5'd28};
+                        } else {
+                            expected_quotient = nearest(sign, m * 16, n);
+                        }
+                    }
+                    $assert(
+                        sum == expected_sum,
+                        "E3M2 add sub=%d a=%h b=%h expected=%h got=%h",
+                        mode,
+                        a,
+                        b,
+                        expected_sum,
+                        sum,
+                    );
+                    $assert(
+                        product == expected_product,
+                        "E3M2 mul a=%h b=%h expected=%h got=%h",
+                        a,
+                        b,
+                        expected_product,
+                        product,
+                    );
+                    $assert(
+                        quotient == expected_quotient,
+                        "E3M2 div a=%h b=%h expected=%h got=%h",
+                        a,
+                        b,
+                        expected_quotient,
+                        quotient,
+                    );
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(test_fp_binary32)]
+module test_fp_binary32 {
+    const ADD: u32 = 0;
+    const SUB: u32 = 1;
+    const MUL: u32 = 2;
+    const DIV: u32 = 3;
+    inst clk: $tb::clock_gen;
+    var a         : logic<32>;
+    var b         : logic<32>;
+    var i_subtract: logic    ;
+    var sum       : logic<37>;
+    var product   : logic<37>;
+    var quotient  : logic<37>;
+    inst dut: fp_test_case ( a, b, i_subtract, sum, product, quotient );
+
+    function check (
+        op    : input u32      ,
+        x     : input logic<32>,
+        y     : input logic<32>,
+        result: input logic<32>,
+        flags : input logic<5> ,
+    ) {
+        a          = x;
+        b          = y;
+        i_subtract = op == SUB;
+        clk.next();
+        let actual: logic<37> = if op == DIV ? quotient : if op == MUL ? product : sum;
+        $assert(
+            actual == {flags, result},
+            "binary32 op=%d a=%h b=%h expected=%h got=%h",
+            op,
+            a,
+            b,
+            {flags, result},
+            actual,
+        );
+    }
+
+    initial {
+        // Halfway at even and odd significands, then just above halfway.
+        check(ADD, 32'h3f800000, 32'h33800000, 32'h3f800000, 5'b00001);
+        check(ADD, 32'h3f800001, 32'h33800000, 32'h3f800002, 5'b00001);
+        check(ADD, 32'h3f800000, 32'h33800001, 32'h3f800001, 5'b00001);
+        check(ADD, 32'h3fffffff, 32'h33800000, 32'h40000000, 5'b00001);
+        check(SUB, 32'h3f800000, 32'h00000001, 32'h3f800000, 5'b00001);
+        check(SUB, 32'h00800000, 32'h007fffff, 32'h00000001, 5'b00000);
+        check(SUB, 32'hff7fffff, 32'hff7fffff, 32'h00000000, 5'b00000);
+        check(SUB, 32'h80000000, 32'h00000000, 32'h80000000, 5'b00000);
+        check(ADD, 32'h7f7fffff, 32'h7f7fffff, 32'h7f800000, 5'b00101);
+        check(SUB, 32'h7f800000, 32'h7f800000, 32'h7fc00000, 5'b10000);
+        // Round a subnormal up to minimum normal, then down and up at the low end.
+        check(MUL, 32'h00800000, 32'h3f7fffff, 32'h00800000, 5'b00001);
+        check(MUL, 32'h00000001, 32'hbf000000, 32'h80000000, 5'b00011);
+        check(MUL, 32'h00000003, 32'h3f000000, 32'h00000002, 5'b00011);
+        check(MUL, 32'h7f7fffff, 32'hc0000000, 32'hff800000, 5'b00101);
+        check(MUL, 32'h00000000, 32'hff800000, 32'h7fc00000, 5'b10000);
+        check(MUL, 32'hffc12345, 32'h3f800000, 32'h7fc00000, 5'b00000);
+        check(DIV, 32'h3f800000, 32'h40400000, 32'h3eaaaaab, 5'b00001);
+        check(DIV, 32'h00800000, 32'h40000000, 32'h00400000, 5'b00000);
+        check(DIV, 32'h00000001, 32'h00000002, 32'h3f000000, 5'b00000);
+        check(DIV, 32'h80000001, 32'h7f7fffff, 32'h80000000, 5'b00011);
+        check(DIV, 32'h7f7fffff, 32'h00000001, 32'h7f800000, 5'b00101);
+        check(DIV, 32'h3f800000, 32'h80000000, 32'hff800000, 5'b01000);
+        check(DIV, 32'h7f800000, 32'h00000000, 32'h7f800000, 5'b00000);
+        check(DIV, 32'h7f800001, 32'h00000000, 32'h7fc00000, 5'b10000);
+        $finish();
+    }
+}

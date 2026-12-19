@@ -30,6 +30,7 @@ pub module add_carry_skip for comb_adder #(
         const REMAINING  : u32         = WIDTH - LOW;
         const SIZE       : u32         = if REMAINING <: BLOCK_WIDTH ? REMAINING : BLOCK_WIDTH;
         const HIGH       : u32         = LOW + SIZE - 1;
+        const ALL_BITS   : logic<SIZE> = '1;
         let   carry_in   : logic       = block_carry[i];
         let   propagate  : logic<SIZE> = a[HIGH:LOW] ^ b[HIGH:LOW];
         var   block_sum  : logic<SIZE>;
@@ -44,8 +45,9 @@ pub module add_carry_skip for comb_adder #(
             cout: ripple_cout,
         );
 
+        // Veryl 0.23.0 synth treats an inline '1 in the comparison as 1.
         assign sum[HIGH:LOW]      = block_sum;
-        assign block_carry[i + 1] = if propagate == '1 ? carry_in : ripple_cout;
+        assign block_carry[i + 1] = if propagate == ALL_BITS ? carry_in : ripple_cout;
     }
     assign cout = block_carry[BLOCKS];
 }

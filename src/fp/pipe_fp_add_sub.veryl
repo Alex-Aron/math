@@ -1,0 +1,36 @@
+/// Fixed-latency binary floating-point addition and subtraction.
+///
+/// Operands and result pack sign, biased exponent (2..=11 bits) and fraction
+/// (2..=52 bits). Round to nearest with ties to even and gradual underflow.
+/// Signaling NaNs and invalid operations raise o_invalid. NaN results are
+/// canonical positive quiet NaNs. Overflow returns signed infinity and sets
+/// o_inexact. Underflow requires an inexact zero or subnormal after rounding.
+///
+/// i_subtract selects a - b when high and a + b when low. Exact cancellation
+/// gives +0 except for two effective negative zeros. Opposite effective
+/// infinities raise o_invalid.
+///
+/// LATENCY >= 1. An input accepted at edge n can be captured with its
+/// exception flags at edge n + LATENCY. Accepts one input per cycle with
+/// no backpressure. Reset flushes all pending valid bits. Continuous streams
+/// may omit both valid ports and count LATENCY clocks from the first sample.
+pub proto module pipe_fp_add_sub #(
+    /// Named format from fp_pkg. Explicit width parameters override its defaults.
+    param FORMAT    : fp_pkg::fp = fp_pkg::FP32              ,
+    param EXP_WIDTH : u32        = fp_pkg::exp_width(FORMAT) ,
+    param FRAC_WIDTH: u32        = fp_pkg::frac_width(FORMAT),
+    param LATENCY   : u32        = 3                         ,
+) (
+    clk        : input  clock                                   ,
+    rst        : input  reset                                   ,
+    i_valid    : input  logic                             = 1'b1,
+    a          : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>       ,
+    b          : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>       ,
+    i_subtract : input  logic                                   ,
+    o_valid    : output logic                             = _   ,
+    o_result   : output logic<1 + EXP_WIDTH + FRAC_WIDTH>       ,
+    o_invalid  : output logic                                   ,
+    o_overflow : output logic                                   ,
+    o_underflow: output logic                                   ,
+    o_inexact  : output logic                                   ,
+);

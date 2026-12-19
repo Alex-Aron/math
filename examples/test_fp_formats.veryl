@@ -1,0 +1,69 @@
+// Pass a format through a generic pipeline consumer and size the ports from it.
+module fp_format_pipe::<MUL: pipe_fp_multiplier> #(
+    param FORMAT : fp_pkg::fp = fp_pkg::FP32,
+    param LATENCY: u32        = 3           ,
+) (
+    clk   : input  clock                       ,
+    rst   : input  reset                       ,
+    a     : input  logic<fp_pkg::width(FORMAT)>,
+    result: output logic<fp_pkg::width(FORMAT)>,
+) {
+    inst square: MUL #(
+        FORMAT : FORMAT ,
+        LATENCY: LATENCY,
+    ) (
+        clk                ,
+        rst                ,
+        a                  ,
+        b          : a     ,
+        o_result   : result,
+        o_invalid  : _     ,
+        o_overflow : _     ,
+        o_underflow: _     ,
+        o_inexact  : _     ,
+    );
+}
+
+#[test(test_fp_formats)]
+module test_fp_formats {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+    var a            : logic       <16>;
+    var half         : fp_pkg::fp16    ;
+    var bfloat_result: fp_pkg::bf16    ;
+    inst square_half: fp_mul #(
+        FORMAT: fp_pkg::FP16,
+    ) (
+        a                ,
+        b          : a   ,
+        o_result   : half,
+        o_invalid  : _   ,
+        o_overflow : _   ,
+        o_underflow: _   ,
+        o_inexact  : _   ,
+    );
+    inst square_bfloat: fp_format_pipe::<fp_pipe_mul> #(
+        FORMAT : fp_pkg::BF16,
+        LATENCY: 1           ,
+    ) (
+        clk                  ,
+        rst                  ,
+        a                    ,
+        result: bfloat_result,
+    );
+    initial {
+        a = 16'h3c00;
+        rst.assert();
+        clk.next();
+        // The same bits represent 1 in binary16 and 2^-7 in bfloat16.
+        $assert(half == 16'h3c00 && bfloat_result == 16'h3880, "half=%h bf=%h", half, bfloat_result);
+        a = 16'h4000;
+        clk.next();
+        $assert(half == 16'h4400 && bfloat_result == 16'h4080, "half=%h bf=%h", half, bfloat_result);
+        $assert(fp_pkg::width(fp_pkg::FP16) == 16, "width fp_pkg::FP16 = %d", fp_pkg::width(fp_pkg::FP16));
+        $assert(fp_pkg::width(fp_pkg::BF16) == 16, "width fp_pkg::BF16 = %d", fp_pkg::width(fp_pkg::BF16));
+        $assert(fp_pkg::width(fp_pkg::FP32) == 32, "width fp_pkg::FP32 = %d", fp_pkg::width(fp_pkg::FP32));
+        $assert(fp_pkg::width(fp_pkg::FP64) == 64, "width fp_pkg::FP64 = %d", fp_pkg::width(fp_pkg::FP64));
+        $finish();
+    }
+}

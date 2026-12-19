@@ -63,6 +63,31 @@ def multiplier(architecture, a_width, b_width, signed_a=False, sequential=False,
     return Case(f"mul_{architecture}_{suffix}", module, parameters, ports, category)
 
 
+def fp_cases(exponent, fraction, modules):
+    width = 1 + exponent + fraction
+    parameters = {"EXP_WIDTH": exponent, "FRAC_WIDTH": fraction}
+    for module in modules:
+        ports = {"a": f"input logic<{width}>", "b": f"input logic<{width}>", "o_invalid": "output logic"}
+        if module == "fp_compare":
+            ports.update({name: "output logic" for name in ("o_lt", "o_eq", "o_gt", "o_unordered")})
+        else:
+            ports.update({"o_result": f"output logic<{width}>", "o_overflow": "output logic",
+                          "o_underflow": "output logic", "o_inexact": "output logic"})
+            if module == "fp_add_sub":
+                ports["i_subtract"] = "input logic"
+            if module == "fp_div":
+                ports["o_div_zero"] = "output logic"
+        yield Case(f"{module}_{width}", module, parameters, ports, "combinational")
+        if module in ("fp_add_sub", "fp_mul"):
+            pipeline = module.replace("fp_", "fp_pipe_")
+            clocked = {**ports, "clk": "input clock", "rst": "input reset",
+                       "i_valid": "input logic", "o_valid": "output logic"}
+            for latency in range(1, 6):
+                yield Case(f"{pipeline}_{width}_l{latency}", pipeline,
+                           {**parameters, "LATENCY": latency},
+                           clocked, "fixed_latency")
+
+
 def smoke_cases():
     terms = "input logic<8> [4]"
     yield Case("add_sub_8", "add_sub", {"WIDTH": 8}, {
@@ -81,6 +106,7 @@ def smoke_cases():
     yield Case("fixed_rescale_16_8", "fixed_rescale", {
         "I_WIDTH": 16, "O_WIDTH": 8, "I_FRAC": 8, "O_FRAC": 4, "I_SIGNED": "true", "O_SIGNED": "true",
     }, {"i_value": "input logic<16>", "o_result": "output logic<8>", "o_overflow": "output logic"}, "combinational")
+    yield from fp_cases(5, 10, ("fp_add_sub", "fp_mul", "fp_div", "fp_compare"))
     yield Case("sum_wallace_8", "sum_wallace", {"WIDTH": 8, "COUNT": 4},
                {"i_terms": terms, "o_sum": "output logic<10>"}, "combinational")
     yield Case("mac_8", "mac", {"A_WIDTH": 8, "B_WIDTH": 8, "ACC_WIDTH": 20}, {
@@ -105,6 +131,7 @@ def cases():
         for signed in (False, True):
             yield multiplier("iter_shift_add", width, width, signed_a=signed, signed_b=signed, sequential=True)
     yield from smoke_cases()
+    yield from fp_cases(8, 23, ("fp_add_sub", "fp_mul"))
 
 
 def run(command, directory, timeout):

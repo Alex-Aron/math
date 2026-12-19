@@ -56,6 +56,7 @@ def group_modules(rows):
         from_source("Division", "div"),
         from_source("Square Roots", "sqrt"),
         from_source("Fixed Point", "fixed"),
+        from_source("Floating Point", "fp"),
         from_source("Reductions", "reduce"),
         from_source("DSP", "dsp"),
         primitives,

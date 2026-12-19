@@ -1,0 +1,31 @@
+// Subnormals and minimum normals share an effective exponent of one.
+// The hidden significand bit distinguishes them. Callers read sign directly.
+module fp_unpack #(
+    param EXP_WIDTH : u32 = 8 ,
+    param FRAC_WIDTH: u32 = 23,
+) (
+    i_value: input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    o_exp  : output logic<EXP_WIDTH>                 ,
+    o_sig  : output logic<FRAC_WIDTH + 1>            ,
+    o_zero : output logic                            ,
+    o_inf  : output logic                            ,
+    o_nan  : output logic                            ,
+    o_snan : output logic                            ,
+) {
+    let exp : logic<EXP_WIDTH>  = i_value[EXP_WIDTH + FRAC_WIDTH - 1:FRAC_WIDTH];
+    let frac: logic<FRAC_WIDTH> = i_value[FRAC_WIDTH - 1:0];
+
+    // Veryl 0.23.0 synth treats an inline '1 in this comparison as 1.
+    const MAX_EXP  : logic<EXP_WIDTH> = '1;
+    let   exp_zero : logic            = exp == '0;
+    let   exp_ones : logic            = exp == MAX_EXP;
+    let   frac_zero: logic            = frac == '0;
+    let   is_nan   : logic            = exp_ones && !frac_zero;
+
+    assign o_exp  = if exp_zero ? (1 as EXP_WIDTH) : exp;
+    assign o_sig  = {!exp_zero, frac};
+    assign o_zero = exp_zero && frac_zero;
+    assign o_inf  = exp_ones && frac_zero;
+    assign o_nan  = is_nan;
+    assign o_snan = is_nan && !frac[msb];
+}

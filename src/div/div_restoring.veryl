@@ -21,6 +21,8 @@ pub module div_restoring for iter_divider #(
     o_div_zero: output logic       ,
     o_overflow: output logic       ,
 ) {
+    // Size both the -1 divisor and the divide-by-zero result for Veryl 0.23.0 synth.
+    const ALL_ONES   : logic<WIDTH>       = '1;
     const COUNT_WIDTH: u32                = if WIDTH >= 2 ? $clog2(WIDTH) : 1;
     const SIGNED_MIN : logic<WIDTH>       = (1 as WIDTH) << (WIDTH - 1);
     var   count      : logic<COUNT_WIDTH>;
@@ -48,7 +50,7 @@ pub module div_restoring for iter_divider #(
     assign o_valid    = valid;
     assign o_div_zero = div_zero;
     assign o_overflow = overflow;
-    assign q          = if div_zero ? '1 : if q_negative ? zero - quotient : quotient;
+    assign q          = if div_zero ? ALL_ONES : if q_negative ? zero - quotient : quotient;
     assign r          = if r_negative ? zero - remainder : remainder;
 
     always_ff (clk, rst) {
@@ -85,7 +87,7 @@ pub module div_restoring for iter_divider #(
             q_negative = a_negative ^ b_negative;
             r_negative = a_negative;
             div_zero   = b == '0;
-            overflow   = SIGNED && a == SIGNED_MIN && b == '1;
+            overflow   = SIGNED && a == SIGNED_MIN && b == ALL_ONES;
         }
     }
 }

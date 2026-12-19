@@ -1,0 +1,26 @@
+// Right shift with jamming. Bit zero records any one at or below
+// the new least significant position, even for shifts >= WIDTH.
+module fp_shift_right #(
+    param WIDTH      : u32 = 27,
+    param SHIFT_WIDTH: u32 = 8 ,
+) (
+    i_sig  : input  logic<WIDTH>      ,
+    i_shift: input  logic<SHIFT_WIDTH>,
+    o_sig  : output logic<WIDTH>      ,
+) {
+    const LEVELS: u32                       = if SHIFT_WIDTH <: $clog2(WIDTH) ? SHIFT_WIDTH : $clog2(WIDTH);
+    var   stage : logic<WIDTH> [LEVELS + 1];
+    assign stage[0] = i_sig;
+    for level in 0..LEVELS :align {
+        const DISTANCE: u32          = 1 << level;
+        let   previous: logic<WIDTH> = stage[level];
+        let   sticky  : logic        = previous[DISTANCE - 1:0] != '0;
+        let   shifted : logic<WIDTH> = (previous >> DISTANCE) | (sticky as WIDTH);
+        assign stage[level + 1] = if i_shift[level] ? shifted : previous;
+    }
+    if SHIFT_WIDTH >: LEVELS :large_shift {
+        assign o_sig = if i_shift[SHIFT_WIDTH - 1:LEVELS] != '0 ? ((i_sig != '0) as WIDTH) : stage[LEVELS];
+    } else {
+        assign o_sig = stage[LEVELS];
+    }
+}

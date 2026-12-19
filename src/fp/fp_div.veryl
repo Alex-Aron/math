@@ -1,0 +1,127 @@
+/// Combinational binary floating-point division with radix-2 restoring stages.
+///
+/// Both operands and o_result have 1 + EXP_WIDTH + FRAC_WIDTH bits, ordered
+/// sign, biased exponent (2..=11 bits, bias 2**(EXP_WIDTH-1) - 1), fraction
+/// (2..=52 bits). Subnormals are supported. Rounding is nearest, ties to even.
+/// Overflow returns signed infinity and sets o_overflow and o_inexact.
+/// o_underflow marks an inexact result that is zero or subnormal after rounding.
+///
+/// Zero divided by zero, infinity divided by infinity and signaling NaNs set
+/// o_invalid. Invalid operations and NaN inputs return a canonical quiet NaN.
+/// Finite nonzero divided by zero sets o_div_zero and returns infinity. An
+/// infinite dividend otherwise gives infinity and an infinite divisor gives
+/// zero. Non-NaN results use the XOR of the operand signs, including zeros.
+pub module fp_div #(
+    /// Named format from fp_pkg. Explicit width parameters override its defaults.
+    param FORMAT    : fp_pkg::fp = fp_pkg::FP32              ,
+    param EXP_WIDTH : u32        = fp_pkg::exp_width(FORMAT) ,
+    param FRAC_WIDTH: u32        = fp_pkg::frac_width(FORMAT),
+) (
+    a          : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    b          : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    o_result   : output logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    o_invalid  : output logic                            ,
+    o_div_zero : output logic                            ,
+    o_overflow : output logic                            ,
+    o_underflow: output logic                            ,
+    o_inexact  : output logic                            ,
+) {
+    const PRECISION: u32              = FRAC_WIDTH + 1;
+    const DIGITS   : u32              = FRAC_WIDTH + 2;
+    const EXP_BITS : u32              = EXP_WIDTH + 7;
+    const BIAS     : logic<EXP_BITS>  = ((1 << (EXP_WIDTH - 1)) - 1) as EXP_BITS;
+    var   exp_a    : logic<EXP_WIDTH>;
+    var   exp_b    : logic<EXP_WIDTH>;
+    var   sig_a    : logic<PRECISION>;
+    var   sig_b    : logic<PRECISION>;
+    var   zero_a   : logic           ;
+    var   zero_b   : logic           ;
+    var   inf_a    : logic           ;
+    var   inf_b    : logic           ;
+    var   nan_a    : logic           ;
+    var   nan_b    : logic           ;
+    var   snan_a   : logic           ;
+    var   snan_b   : logic           ;
+    inst unpack_a: fp_unpack #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_value: a     ,
+        o_exp  : exp_a ,
+        o_sig  : sig_a ,
+        o_zero : zero_a,
+        o_inf  : inf_a ,
+        o_nan  : nan_a ,
+        o_snan : snan_a,
+    );
+    inst unpack_b: fp_unpack #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_value: b     ,
+        o_exp  : exp_b ,
+        o_sig  : sig_b ,
+        o_zero : zero_b,
+        o_inf  : inf_b ,
+        o_nan  : nan_b ,
+        o_snan : snan_b,
+    );
+
+    var numerator: logic<PRECISION>        ;
+    var divisor  : logic<PRECISION>        ;
+    var shift_a  : logic<$clog2(PRECISION)>;
+    var shift_b  : logic<$clog2(PRECISION)>;
+    inst normalize_a: fp_normalize #(
+        WIDTH: PRECISION,
+    ) (
+        i_sig  : sig_a    ,
+        o_sig  : numerator,
+        o_shift: shift_a  ,
+    );
+    inst normalize_b: fp_normalize #(
+        WIDTH: PRECISION,
+    ) (
+        i_sig  : sig_b  ,
+        o_sig  : divisor,
+        o_shift: shift_b,
+    );
+
+    // Adjust the ratio into [1, 2) before removing its implicit leading one.
+    let double_num: logic                                    = numerator <: divisor;
+    let exponent  : signed logic<EXP_BITS>                   = BIAS + (exp_a as EXP_BITS) - (shift_a as EXP_BITS)
+        - (exp_b as EXP_BITS) + (shift_b as EXP_BITS) - (double_num as EXP_BITS);
+    let dividend  : logic       <PRECISION + 1>              = if double_num ? {numerator, 1'b0} : {1'b0, numerator};
+    var remainder : logic       <PRECISION>     [DIGITS + 1];
+    var digits    : logic       <DIGITS>                    ;
+    assign remainder[0] = (dividend - {1'b0, divisor}) as PRECISION;
+    for stage in 0..DIGITS :digit {
+        // Each remainder is below divisor. Thus 2*r - divisor fits in
+        // PRECISION + 1 signed bits and its high bit indicates a borrow.
+        let trial     : logic<PRECISION + 1> = {remainder[stage], 1'b0};
+        let difference: logic<PRECISION + 1> = trial - {1'b0, divisor};
+        let take      : logic                = !difference[msb];
+        assign digits[DIGITS - 1 - stage] = take;
+        assign remainder[stage + 1]       = if take ? difference[PRECISION - 1:0] : trial[PRECISION - 1:0];
+    }
+    // The two extra quotient digits are guard and round. Any nonzero
+    // remainder implies a nonzero tail beyond these digits.
+    let sticky       : logic = remainder[DIGITS] != 0;
+    let indeterminate: logic = (zero_a && zero_b) || (inf_a && inf_b);
+    assign o_invalid  = snan_a || snan_b || indeterminate;
+    assign o_div_zero = zero_b && !zero_a && !inf_a && !nan_a;
+    inst pack: fp_round_pack #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_sign     : a[msb] ^ b[msb],
+        i_exp      : exponent                       ,
+        i_sig      : {1'b1, digits, sticky},
+        i_nan      : nan_a || nan_b || indeterminate,
+        i_inf      : inf_a || zero_b,
+        i_zero     : zero_a || inf_b,
+        o_result                                    ,
+        o_overflow                                  ,
+        o_underflow                                 ,
+        o_inexact                                   ,
+    );
+}

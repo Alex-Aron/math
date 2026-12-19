@@ -1,0 +1,48 @@
+/// Compile-time binary floating-point formats and packed operand types.
+pub package fp_pkg {
+    /// A format describes the two stored fields after the sign bit.
+    /// Legal widths are 2..=11 for the exponent and 2..=52 for the fraction.
+    struct fp {
+        exp_width : u32,
+        frac_width: u32,
+    }
+
+    /// Binary16 (half precision).
+    const FP16: fp = {32'd5, 32'd10};
+    /// Bfloat16, with binary32's exponent range.
+    const BF16: fp = {32'd8, 32'd7};
+    /// Binary32 (single precision), the default for all FP modules.
+    const FP32: fp = {32'd8, 32'd23};
+    /// Binary64 (double precision).
+    const FP64: fp = {32'd11, 32'd52};
+
+    // Icarus 13 rejects struct member access in parameter expressions.
+    // Keep the equivalent packed selects here for SystemVerilog consumers.
+    /// Number of stored exponent bits.
+    function exp_width (
+        format: input fp,
+    ) -> u32 {
+        return format[63:32];
+    }
+    /// Number of stored fraction bits, excluding the implicit leading bit.
+    function frac_width (
+        format: input fp,
+    ) -> u32 {
+        return format[31:0];
+    }
+    /// Total packed width including the sign.
+    function width (
+        format: input fp,
+    ) -> u32 {
+        return 1 + exp_width(format) + frac_width(format);
+    }
+
+    /// Packed binary16 operand or result.
+    type fp16 = logic<16>;
+    /// Packed bfloat16 operand or result.
+    type bf16 = logic<16>;
+    /// Packed binary32 operand or result.
+    type fp32 = logic<32>;
+    /// Packed binary64 operand or result.
+    type fp64 = logic<64>;
+}
