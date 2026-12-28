@@ -17,23 +17,38 @@
 /// remaining cycles.
 pub module fp_pipe_add_sub for pipe_fp_add_sub #(
     /// Named format from fp_pkg. Explicit width parameters override its defaults.
-    param FORMAT    : fp_pkg::fp = fp_pkg::FP32              ,
-    param EXP_WIDTH : u32        = fp_pkg::exp_width(FORMAT) ,
-    param FRAC_WIDTH: u32        = fp_pkg::frac_width(FORMAT),
-    param LATENCY   : u32        = 3                         ,
+    param FORMAT: fp_pkg::fp = fp_pkg::FP32,
+    /// Stored exponent bits (2 through 11). Overrides the format's exponent width.
+    param EXP_WIDTH: u32 = fp_pkg::exp_width(FORMAT),
+    /// Stored fraction bits (2 through 52). Overrides the format's fraction width.
+    param FRAC_WIDTH: u32 = fp_pkg::frac_width(FORMAT),
+    /// Cycles from input sampling to downstream capture. Must be at least one.
+    param LATENCY: u32 = 3,
 ) (
-    clk        : input  clock                                   ,
-    rst        : input  reset                                   ,
-    i_valid    : input  logic                             = 1'b1,
-    a          : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>       ,
-    b          : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>       ,
-    i_subtract : input  logic                                   ,
-    o_valid    : output logic                             = _   ,
-    o_result   : output logic<1 + EXP_WIDTH + FRAC_WIDTH>       ,
-    o_invalid  : output logic                                   ,
-    o_overflow : output logic                                   ,
-    o_underflow: output logic                                   ,
-    o_inexact  : output logic                                   ,
+    /// Sampling clock.
+    clk: input clock,
+    /// Flush pending validity according to `[build].reset_type`.
+    rst: input reset,
+    /// High for a valid input sample. Defaults high for continuous streams.
+    i_valid: input logic = 1'b1,
+    /// First packed floating-point operand.
+    a: input logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Second packed floating-point operand.
+    b: input logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Select subtraction when high or addition when low.
+    i_subtract: input logic,
+    /// High when the output and any associated flags are valid.
+    o_valid: output logic = _,
+    /// Packed result rounded to nearest, ties to even.
+    o_result: output logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Signaling NaN input or invalid arithmetic operation.
+    o_invalid: output logic,
+    /// Rounded magnitude exceeds the finite range.
+    o_overflow: output logic,
+    /// Inexact result with a zero exponent after rounding.
+    o_underflow: output logic,
+    /// Finite rounding loss or overflow.
+    o_inexact: output logic,
 ) {
     const SORT_STAGES     : u32 = if LATENCY >= 4 ? 1 : 0;
     const ALIGN_STAGES    : u32 = if LATENCY >= 3 ? 1 : 0;
@@ -79,17 +94,15 @@ pub module fp_pipe_add_sub for pipe_fp_add_sub #(
     var sorted_invalid    : logic                ;
     var sorted_nan        : logic                ;
     var sorted_inf        : logic                ;
-    var sorted_valid      : logic                ;
     inst register_sort: fp_pipe_reg #(
-        WIDTH : 2 * (FRAC_WIDTH + 1) + 2 * EXP_WIDTH + 7,
+        WIDTH : 2 * (FRAC_WIDTH + 1) + 2 * EXP_WIDTH + 6,
         STAGES: SORT_STAGES                             ,
     ) (
-        clk     ,
-        rst     ,
-        i_data: {larger, smaller, max_exp, distance, subtract, sign_larger, sign_zero, invalid, nan, inf, i_valid},
+        clk                                                                                              ,
+        i_data: {larger, smaller, max_exp, distance, subtract, sign_larger, sign_zero, invalid, nan, inf},
         o_data: {
             sorted_larger, sorted_smaller, sorted_max_exp, sorted_distance, sorted_subtract, sorted_sign_larger,
-            sorted_sign_zero, sorted_invalid, sorted_nan, sorted_inf, sorted_valid
+            sorted_sign_zero, sorted_invalid, sorted_nan, sorted_inf
         },
     );
 
@@ -111,20 +124,18 @@ pub module fp_pipe_add_sub for pipe_fp_add_sub #(
     var aligned_invalid    : logic                ;
     var aligned_nan        : logic                ;
     var aligned_inf        : logic                ;
-    var aligned_valid      : logic                ;
     inst register_align: fp_pipe_reg #(
-        WIDTH : 2 * FRAC_WIDTH + EXP_WIDTH + 12,
+        WIDTH : 2 * FRAC_WIDTH + EXP_WIDTH + 11,
         STAGES: ALIGN_STAGES                   ,
     ) (
         clk     ,
-        rst     ,
         i_data: {
             sorted_larger, aligned, sorted_max_exp, sorted_subtract, sorted_sign_larger, sorted_sign_zero,
-            sorted_invalid, sorted_nan, sorted_inf, sorted_valid
+            sorted_invalid, sorted_nan, sorted_inf
         },
         o_data: {
             aligned_larger, aligned_smaller, aligned_max_exp, aligned_subtract, aligned_sign_larger, aligned_sign_zero,
-            aligned_invalid, aligned_nan, aligned_inf, aligned_valid
+            aligned_invalid, aligned_nan, aligned_inf
         },
     );
 
@@ -144,27 +155,25 @@ pub module fp_pipe_add_sub for pipe_fp_add_sub #(
     var summed_invalid    : logic                ;
     var summed_nan        : logic                ;
     var summed_inf        : logic                ;
-    var summed_valid      : logic                ;
     inst register_magnitude: fp_pipe_reg #(
-        WIDTH : FRAC_WIDTH + EXP_WIDTH + 11,
+        WIDTH : FRAC_WIDTH + EXP_WIDTH + 10,
         STAGES: MAGNITUDE_STAGES           ,
     ) (
         clk     ,
-        rst     ,
         i_data: {
             magnitude, aligned_max_exp, aligned_sign_larger, aligned_sign_zero, aligned_invalid, aligned_nan,
-            aligned_inf, aligned_valid
+            aligned_inf
         },
         o_data: {
             summed_magnitude, summed_max_exp, summed_sign_larger, summed_sign_zero, summed_invalid, summed_nan,
-            summed_inf, summed_valid
+            summed_inf
         },
     );
 
-    var sig     : logic       <FRAC_WIDTH + 4>;
-    var exponent: signed logic<EXP_WIDTH + 7> ;
-    var sign    : logic                       ;
-    var zero    : logic                       ;
+    var sig     : logic       <FRAC_WIDTH + 4>                      ;
+    var exponent: signed logic<fp_internal_pkg::exp_bits(EXP_WIDTH)>;
+    var sign    : logic                                             ;
+    var zero    : logic                                             ;
     inst normalize: fp_add_normalize #(
         EXP_WIDTH   ,
         FRAC_WIDTH  ,
@@ -178,24 +187,22 @@ pub module fp_pipe_add_sub for pipe_fp_add_sub #(
         o_sign       : sign              ,
         o_zero       : zero              ,
     );
-    var normalized_sig     : logic       <FRAC_WIDTH + 4>;
-    var normalized_exponent: signed logic<EXP_WIDTH + 7> ;
-    var normalized_sign    : logic                       ;
-    var normalized_zero    : logic                       ;
-    var normalized_invalid : logic                       ;
-    var normalized_nan     : logic                       ;
-    var normalized_inf     : logic                       ;
-    var normalized_valid   : logic                       ;
+    var normalized_sig     : logic       <FRAC_WIDTH + 4>                      ;
+    var normalized_exponent: signed logic<fp_internal_pkg::exp_bits(EXP_WIDTH)>;
+    var normalized_sign    : logic                                             ;
+    var normalized_zero    : logic                                             ;
+    var normalized_invalid : logic                                             ;
+    var normalized_nan     : logic                                             ;
+    var normalized_inf     : logic                                             ;
     inst register_normalize: fp_pipe_reg #(
-        WIDTH : FRAC_WIDTH + EXP_WIDTH + 17,
-        STAGES: NORMALIZE_STAGES           ,
+        WIDTH : FRAC_WIDTH + 4 + fp_internal_pkg::exp_bits(EXP_WIDTH) + 5,
+        STAGES: NORMALIZE_STAGES                                         ,
     ) (
-        clk                                                                                      ,
-        rst                                                                                      ,
-        i_data: {sig, exponent, sign, zero, summed_invalid, summed_nan, summed_inf, summed_valid},
+        clk                                                                        ,
+        i_data: {sig, exponent, sign, zero, summed_invalid, summed_nan, summed_inf},
         o_data: {
             normalized_sig, normalized_exponent, normalized_sign, normalized_zero, normalized_invalid, normalized_nan,
-            normalized_inf, normalized_valid
+            normalized_inf
         },
     );
 
@@ -219,12 +226,12 @@ pub module fp_pipe_add_sub for pipe_fp_add_sub #(
         o_inexact  : inexact            ,
     );
     inst register_output: fp_pipe_reg #(
-        WIDTH : 1 + EXP_WIDTH + FRAC_WIDTH + 5,
+        WIDTH : 1 + EXP_WIDTH + FRAC_WIDTH + 4,
         STAGES: OUTPUT_STAGES                 ,
     ) (
-        clk                                                                                 ,
-        rst                                                                                 ,
-        i_data: {result, normalized_invalid, overflow, underflow, inexact, normalized_valid},
-        o_data: {o_result, o_invalid, o_overflow, o_underflow, o_inexact, o_valid},
+        clk                                                               ,
+        i_data: {result, normalized_invalid, overflow, underflow, inexact},
+        o_data: {o_result, o_invalid, o_overflow, o_underflow, o_inexact},
     );
+    inst valid_reg      : fp_pipe_valid #( LATENCY ) ( clk, rst, i_valid, o_valid );
 }

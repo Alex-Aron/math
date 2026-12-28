@@ -7,3 +7,6 @@
 
 # Verilator
 obj_dir/
+
+# Local notes
+/local

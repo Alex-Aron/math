@@ -5,21 +5,35 @@
 /// Earliest transfer is at n + WIDTH + 1. Minimum initiation interval is
 /// WIDTH + 2 cycles. Reset flushes the in-flight or pending transaction.
 pub module div_restoring for iter_divider #(
-    param WIDTH : u32   = 16   ,
+    /// Operand, quotient, and remainder width in bits (at least one).
+    param WIDTH: u32 = 16,
+    /// Use two's-complement division with truncation toward zero.
     param SIGNED: bbool = false,
 ) (
-    clk       : input  clock       ,
-    rst       : input  reset       ,
-    i_valid   : input  logic       ,
-    o_ready   : output logic       ,
-    a         : input  logic<WIDTH>,
-    b         : input  logic<WIDTH>,
-    o_valid   : output logic       ,
-    i_ready   : input  logic       ,
-    q         : output logic<WIDTH>,
-    r         : output logic<WIDTH>,
-    o_div_zero: output logic       ,
-    o_overflow: output logic       ,
+    /// Sampling clock.
+    clk: input clock,
+    /// Flush pending validity according to `[build].reset_type`.
+    rst: input reset,
+    /// High when the dividend and divisor are valid.
+    i_valid: input logic,
+    /// High when a new division can be accepted.
+    o_ready: output logic,
+    /// Dividend.
+    a: input logic<WIDTH>,
+    /// Divisor.
+    b: input logic<WIDTH>,
+    /// High when the output and any associated flags are valid.
+    o_valid: output logic,
+    /// High when the consumer can accept the pending result.
+    i_ready: input logic,
+    /// Quotient. Returns all ones on division by zero.
+    q: output logic<WIDTH>,
+    /// Remainder. Returns the dividend on division by zero.
+    r: output logic<WIDTH>,
+    /// Divisor was zero.
+    o_div_zero: output logic,
+    /// Signed minimum divided by −1.
+    o_overflow: output logic,
 ) {
     // Size both the -1 divisor and the divide-by-zero result for Veryl 0.23.0 synth.
     const ALL_ONES   : logic<WIDTH>       = '1;

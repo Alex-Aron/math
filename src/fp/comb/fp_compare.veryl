@@ -1,8 +1,8 @@
 /// Combinational quiet floating-point comparison.
 ///
 /// Compares two packed binary floating-point operands `a` and `b` with
-/// `EXP_WIDTH` exponent bits (legal `2..=11`, default `8`) and `FRAC_WIDTH`
-/// fraction bits (legal `2..=52`, default `23`).
+/// `EXP_WIDTH` exponent bits and `FRAC_WIDTH` fraction bits. The default
+/// `FORMAT` is FP32 (8 exponent bits and 23 fraction bits).
 ///
 /// Exactly one of `o_lt`, `o_eq`, `o_gt`, and `o_unordered` is asserted for any
 /// input pair. Signed zeros (`+0` and `-0`) compare equal. If either operand is
@@ -11,9 +11,11 @@
 /// NaN.
 pub module fp_compare #(
     /// Named format from fp_pkg. Explicit width parameters override its defaults.
-    param FORMAT    : fp_pkg::fp = fp_pkg::FP32              ,
-    param EXP_WIDTH : u32        = fp_pkg::exp_width(FORMAT) ,
-    param FRAC_WIDTH: u32        = fp_pkg::frac_width(FORMAT),
+    param FORMAT: fp_pkg::fp = fp_pkg::FP32,
+    /// Stored exponent bits (2 through 11). Overrides the format's exponent width.
+    param EXP_WIDTH: u32 = fp_pkg::exp_width(FORMAT),
+    /// Stored fraction bits (2 through 52). Overrides the format's fraction width.
+    param FRAC_WIDTH: u32 = fp_pkg::frac_width(FORMAT),
 ) (
     /// First packed floating-point operand.
     a: input logic<1 + EXP_WIDTH + FRAC_WIDTH>,

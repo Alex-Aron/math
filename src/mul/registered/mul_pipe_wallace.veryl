@@ -11,19 +11,31 @@
 /// all rows and registers the output, as with an output-registered design.
 /// Intermediate stages store only potentially variable columns of each row.
 pub module mul_pipe_wallace for pipe_multiplier #(
-    param A_WIDTH : u32   = 16   ,
-    param B_WIDTH : u32   = 16   ,
+    /// Width of each first factor in bits (at least one).
+    param A_WIDTH: u32 = 16,
+    /// Width of each second factor in bits (at least one).
+    param B_WIDTH: u32 = 16,
+    /// Interpret `a` as two's complement when true.
     param A_SIGNED: bbool = false,
+    /// Interpret `b` as two's complement when true.
     param B_SIGNED: bbool = false,
-    param LATENCY : u32   = 1    ,
+    /// Cycles from input sampling to downstream capture. Must be at least one.
+    param LATENCY: u32 = 1,
 ) (
-    clk    : input  clock                          ,
-    rst    : input  reset                          ,
-    i_valid: input  logic                    = 1'b1,
-    a      : input  logic<A_WIDTH>                 ,
-    b      : input  logic<B_WIDTH>                 ,
-    o_valid: output logic                    = _   ,
-    p      : output logic<A_WIDTH + B_WIDTH>       ,
+    /// Sampling clock.
+    clk: input clock,
+    /// Flush pending validity according to `[build].reset_type`.
+    rst: input reset,
+    /// High for a valid input sample. Defaults high for continuous streams.
+    i_valid: input logic = 1'b1,
+    /// First factor.
+    a: input logic<A_WIDTH>,
+    /// Second factor.
+    b: input logic<B_WIDTH>,
+    /// High when the output and any associated flags are valid.
+    o_valid: output logic = _,
+    /// Exact full-width product.
+    p: output logic<A_WIDTH + B_WIDTH>,
 ) {
     const P_WIDTH    : u32 = A_WIDTH + B_WIDTH;
     const INPUT_ROWS : u32 = B_WIDTH + (if A_SIGNED || B_SIGNED ? 1 : 0);

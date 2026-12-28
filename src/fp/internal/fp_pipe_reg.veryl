@@ -1,0 +1,43 @@
+// A zero-stage boundary disappears at elaboration. Data and exception
+// flags are meaningful only at the corresponding valid cycles.
+module fp_pipe_reg #(
+    param WIDTH : u32 = 1,
+    param STAGES: u32 = 1,
+) (
+    clk   : input  clock       ,
+    i_data: input  logic<WIDTH>,
+    o_data: output logic<WIDTH>,
+) {
+    if STAGES == 0 :boundary {
+        assign o_data = i_data;
+    } else {
+        var data: logic<WIDTH> [STAGES];
+        always_ff (clk) {
+            data[0] = i_data;
+            for i in 1..STAGES {
+                data[i] = data[i - 1];
+            }
+        }
+        assign o_data = data[STAGES - 1];
+    }
+}
+
+// Only validity needs reset. Both pipelines advance every clock.
+module fp_pipe_valid #(
+    param LATENCY: u32 = 3,
+) (
+    clk    : input  clock,
+    rst    : input  reset,
+    i_valid: input  logic,
+    o_valid: output logic,
+) {
+    var valid: logic<LATENCY>;
+    always_ff (clk, rst) {
+        if_reset {
+            valid = '0;
+        } else {
+            valid = (valid << 1) | (i_valid as LATENCY);
+        }
+    }
+    assign o_valid = valid[LATENCY - 1];
+}

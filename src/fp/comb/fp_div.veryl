@@ -13,22 +13,32 @@
 /// zero. Non-NaN results use the XOR of the operand signs, including zeros.
 pub module fp_div #(
     /// Named format from fp_pkg. Explicit width parameters override its defaults.
-    param FORMAT    : fp_pkg::fp = fp_pkg::FP32              ,
-    param EXP_WIDTH : u32        = fp_pkg::exp_width(FORMAT) ,
-    param FRAC_WIDTH: u32        = fp_pkg::frac_width(FORMAT),
+    param FORMAT: fp_pkg::fp = fp_pkg::FP32,
+    /// Stored exponent bits (2 through 11). Overrides the format's exponent width.
+    param EXP_WIDTH: u32 = fp_pkg::exp_width(FORMAT),
+    /// Stored fraction bits (2 through 52). Overrides the format's fraction width.
+    param FRAC_WIDTH: u32 = fp_pkg::frac_width(FORMAT),
 ) (
-    a          : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
-    b          : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>,
-    o_result   : output logic<1 + EXP_WIDTH + FRAC_WIDTH>,
-    o_invalid  : output logic                            ,
-    o_div_zero : output logic                            ,
-    o_overflow : output logic                            ,
-    o_underflow: output logic                            ,
-    o_inexact  : output logic                            ,
+    /// First packed floating-point operand.
+    a: input logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Second packed floating-point operand.
+    b: input logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Packed result rounded to nearest, ties to even.
+    o_result: output logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Signaling NaN input or invalid arithmetic operation.
+    o_invalid: output logic,
+    /// Finite nonzero dividend divided by zero.
+    o_div_zero: output logic,
+    /// Rounded magnitude exceeds the finite range.
+    o_overflow: output logic,
+    /// Inexact result with a zero exponent after rounding.
+    o_underflow: output logic,
+    /// Finite rounding loss or overflow.
+    o_inexact: output logic,
 ) {
     const PRECISION: u32              = FRAC_WIDTH + 1;
     const DIGITS   : u32              = FRAC_WIDTH + 2;
-    const EXP_BITS : u32              = EXP_WIDTH + 7;
+    const EXP_BITS : u32              = fp_internal_pkg::exp_bits(EXP_WIDTH);
     const BIAS     : logic<EXP_BITS>  = ((1 << (EXP_WIDTH - 1)) - 1) as EXP_BITS;
     var   exp_a    : logic<EXP_WIDTH>;
     var   exp_b    : logic<EXP_WIDTH>;

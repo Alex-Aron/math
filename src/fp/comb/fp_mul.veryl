@@ -1,0 +1,100 @@
+/// Combinational binary multiplication with an exact significand product.
+/// The result sign is the XOR of the operand signs except for NaNs.
+/// Signaling NaNs and zero times infinity set o_invalid.
+///
+/// Packed operands and result have 1 + EXP_WIDTH + FRAC_WIDTH bits.
+/// Fields are sign, exponent (2..=11 bits, bias 2**(EXP_WIDTH-1) - 1),
+/// and fraction (2..=52 bits). Supports gradual subnormals and rounds
+/// once to nearest, ties to even. Overflow gives signed infinity and
+/// sets o_overflow and o_inexact. Underflow requires an inexact result
+/// that is zero or subnormal after rounding. NaNs and invalid operations
+/// return a positive quiet NaN with just the high fraction bit set.
+pub module fp_mul #(
+    /// Named format from fp_pkg. Explicit width parameters override its defaults.
+    param FORMAT: fp_pkg::fp = fp_pkg::FP32,
+    /// Stored exponent bits (2 through 11). Overrides the format's exponent width.
+    param EXP_WIDTH: u32 = fp_pkg::exp_width(FORMAT),
+    /// Stored fraction bits (2 through 52). Overrides the format's fraction width.
+    param FRAC_WIDTH: u32 = fp_pkg::frac_width(FORMAT),
+    /// Architecture for the exact unsigned significand product. Defaults to inferred.
+    param KIND: mul_pkg::mul_kind = mul_pkg::mul_kind::INFERRED,
+) (
+    /// First packed floating-point operand.
+    a: input logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Second packed floating-point operand.
+    b: input logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Packed result rounded to nearest, ties to even.
+    o_result: output logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Signaling NaN input or invalid arithmetic operation.
+    o_invalid: output logic,
+    /// Rounded magnitude exceeds the finite range.
+    o_overflow: output logic,
+    /// Inexact result with a zero exponent after rounding.
+    o_underflow: output logic,
+    /// Finite rounding loss or overflow.
+    o_inexact: output logic,
+) {
+    const PRECISION: u32                                         = FRAC_WIDTH + 1;
+    var   sig_a    : logic<PRECISION>                           ;
+    var   sig_b    : logic<PRECISION>                           ;
+    var   exp_sum  : logic<fp_internal_pkg::exp_bits(EXP_WIDTH)>;
+    var   special  : logic<5>                                   ;
+    inst prepare: fp_mul_prepare #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        a                 ,
+        b                 ,
+        o_sig_a  : sig_a  ,
+        o_sig_b  : sig_b  ,
+        o_exp    : exp_sum,
+        o_special: special,
+    );
+
+    var product: logic<2 * PRECISION>;
+    inst multiply: full_mul #(
+        KIND              ,
+        A_WIDTH: PRECISION,
+        B_WIDTH: PRECISION,
+    ) (
+        a: sig_a  ,
+        b: sig_b  ,
+        p: product,
+    );
+
+    var exponent   : signed logic<fp_internal_pkg::exp_bits(EXP_WIDTH)>;
+    var significand: logic       <FRAC_WIDTH + 4>                      ;
+    inst normalize: fp_mul_normalize #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_product: product    ,
+        i_exp    : exp_sum    ,
+        o_exp    : exponent   ,
+        o_sig    : significand,
+    );
+
+    var product_sign   : logic;
+    var product_nan    : logic;
+    var product_inf    : logic;
+    var product_zero   : logic;
+    var product_invalid: logic;
+    assign {product_sign, product_nan, product_inf, product_zero, product_invalid} = special;
+
+    inst pack: fp_round_pack #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_sign     : product_sign,
+        i_exp      : exponent    ,
+        i_sig      : significand ,
+        i_nan      : product_nan ,
+        i_inf      : product_inf ,
+        i_zero     : product_zero,
+        o_result                 ,
+        o_overflow               ,
+        o_underflow              ,
+        o_inexact                ,
+    );
+    assign o_invalid = product_invalid;
+}

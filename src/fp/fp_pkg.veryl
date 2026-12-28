@@ -7,6 +7,15 @@ pub package fp_pkg {
         frac_width: u32,
     }
 
+    /// Rounding policies for consumers. Current FP operators always use NEAREST_EVEN.
+    enum round_kind: bit<3> {
+        NEAREST_EVEN,
+        NEAREST_AWAY,
+        TOWARD_ZERO,
+        TOWARD_POSITIVE,
+        TOWARD_NEGATIVE,
+    }
+
     /// Binary16 (half precision).
     const FP16: fp = {32'd5, 32'd10};
     /// Bfloat16, with binary32's exponent range.
@@ -35,6 +44,34 @@ pub package fp_pkg {
         format: input fp,
     ) -> u32 {
         return 1 + exp_width(format) + frac_width(format);
+    }
+
+    /// Bias of the stored exponent.
+    function bias (
+        format: input fp,
+    ) -> u32 {
+        return (1 << (exp_width(format) - 1)) - 1;
+    }
+
+    /// Significand width including the implicit leading bit.
+    function precision (
+        format: input fp,
+    ) -> u32 {
+        return frac_width(format) + 1;
+    }
+
+    /// Positive infinity, right-aligned and zero-extended to 64 bits.
+    function inf (
+        format: input fp,
+    ) -> logic<64> {
+        return ((64'd1 << exp_width(format)) - 64'd1) << frac_width(format);
+    }
+
+    /// Canonical positive quiet NaN, right-aligned and zero-extended to 64 bits.
+    function qnan (
+        format: input fp,
+    ) -> logic<64> {
+        return inf(format) | (64'd1 << (frac_width(format) - 1));
     }
 
     /// Packed binary16 operand or result.

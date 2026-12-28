@@ -4,11 +4,15 @@
 /// The WIDTH-bit remainder is a - o_root**2 and is less than 2*o_root + 1.
 /// Both results are exact. Each stage consumes two input bits.
 pub module sqrt_digit_by_digit #(
+    /// Input width in bits (at least one).
     param WIDTH: u32 = 16,
 ) (
-    a          : input  logic<WIDTH>          ,
-    o_root     : output logic<(WIDTH + 1) / 2>,
-    o_remainder: output logic<WIDTH>          ,
+    /// Unsigned radicand.
+    a: input logic<WIDTH>,
+    /// Floor of the square root.
+    o_root: output logic<(WIDTH + 1) / 2>,
+    /// Exact difference between the radicand and the squared root.
+    o_remainder: output logic<WIDTH>,
 ) {
     const DIGITS   : u32                           = (WIDTH + 1) / 2;
     const PAD_WIDTH: u32                           = 2 * DIGITS;

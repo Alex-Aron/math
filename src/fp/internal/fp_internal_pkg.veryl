@@ -1,0 +1,10 @@
+// Shared by the combinational and registered floating-point datapaths.
+package fp_internal_pkg {
+    // Include exponent sums, bias correction and normalization shifts
+    // for a full product of two significands with up to 52 fraction bits.
+    function exp_bits (
+        exponent_width: input u32,
+    ) -> u32 {
+        return exponent_width + 7;
+    }
+}

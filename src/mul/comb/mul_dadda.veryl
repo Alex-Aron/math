@@ -66,18 +66,28 @@ pub module mul_dadda for comb_multiplier #(
         return CAPACITY;
     }
 
-    const STAGES     : u32                             = reduction_rounds();
-    const HEIGHT     : u32                             = 0;
-    const CARRIES    : u32                             = 1;
-    type column_plan = bit<STAGES + 1, P_WIDTH, 2, 32>;
+    const STAGES     : u32                              = reduction_rounds();
+    const HEIGHT     : u32                              = 0;
+    const CARRIES    : u32                              = 1;
+    type column_plan = bit<(STAGES + 1) * P_WIDTH * 64>;
+
+    function plan_offset (
+        stage : input u32,
+        column: input u32,
+        field : input u32,
+    ) -> u32 {
+        return ((stage * P_WIDTH + column) * 2 + field) * 32;
+    }
 
     // This table is constant. Each entry records the live bits and the carry
     // bits sent to the next column by the reduction that produced that entry.
     function plan_columns () -> column_plan {
         var plan: column_plan;
-        plan = '0;
+        // Initialize each field once. A whole-plan zero fill exceeds
+        // the default replication limit in Verilator even for 11-bit significands.
         for column in 0..P_WIDTH {
-            plan[0][column][HEIGHT] = operand_bits(column) + (has_correction(column) as u32);
+            plan[plan_offset(0, column, CARRIES)+:32] = 0;
+            plan[plan_offset(0, column, HEIGHT)+:32]  = operand_bits(column) + (has_correction(column) as u32);
         }
         for stage in 0..STAGES {
             var target: u32;
@@ -88,13 +98,13 @@ pub module mul_dadda for comb_multiplier #(
             var incoming: u32;
             incoming = 0;
             for column in 0..P_WIDTH {
-                let combined: u32 = (plan[stage][column][HEIGHT] as u32) + incoming;
+                let combined: u32 = (plan[plan_offset(stage, column, HEIGHT)+:32] as u32) + incoming;
                 let excess  : u32 = if combined >: target ? combined - target : 0;
                 // A full adder removes two bits from this column and a half
                 // adder removes one. Each sends one carry to the next column.
-                incoming                         = (excess + 1) / 2;
-                plan[stage + 1][column][HEIGHT]  = combined - excess;
-                plan[stage + 1][column][CARRIES] = incoming;
+                incoming                                          = (excess + 1) / 2;
+                plan[plan_offset(stage + 1, column, HEIGHT)+:32]  = combined - excess;
+                plan[plan_offset(stage + 1, column, CARRIES)+:32] = incoming;
             }
         }
         return plan;
@@ -132,9 +142,13 @@ pub module mul_dadda for comb_multiplier #(
     for stage in 0..STAGES :reduce {
         for column in 0..P_WIDTH :weight {
             const PREVIOUS_COLUMN: u32             = if column == 0 ? 0 : column - 1;
-            const INCOMING       : u32             = if column == 0 ? 0 : PLAN[stage + 1][PREVIOUS_COLUMN][CARRIES];
-            const BEFORE         : u32             = PLAN[stage][column][HEIGHT];
-            const AFTER          : u32             = PLAN[stage + 1][column][HEIGHT];
+            const INCOMING       : u32             = if column == 0 ?
+                0
+            :
+                PLAN[plan_offset(stage + 1, PREVIOUS_COLUMN, CARRIES)+:32]
+            ;
+            const BEFORE         : u32             = PLAN[plan_offset(stage, column, HEIGHT)+:32];
+            const AFTER          : u32             = PLAN[plan_offset(stage + 1, column, HEIGHT)+:32];
             const EXCESS         : u32             = BEFORE + INCOMING - AFTER;
             const FULL           : u32             = EXCESS / 2;
             const HALF           : u32             = EXCESS % 2;

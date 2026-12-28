@@ -1,0 +1,85 @@
+// Unpack both factors and precompute the biased exponent and exception bits.
+module fp_mul_prepare #(
+    param EXP_WIDTH : u32 = 8 ,
+    param FRAC_WIDTH: u32 = 23,
+) (
+    a        : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>          ,
+    b        : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>          ,
+    o_sig_a  : output logic<FRAC_WIDTH + 1>                      ,
+    o_sig_b  : output logic<FRAC_WIDTH + 1>                      ,
+    o_exp    : output logic<fp_internal_pkg::exp_bits(EXP_WIDTH)>,
+    o_special: output logic<5>                                   ,
+) {
+    const EXP_BITS: u32              = fp_internal_pkg::exp_bits(EXP_WIDTH);
+    var   exp_a   : logic<EXP_WIDTH>;
+    var   exp_b   : logic<EXP_WIDTH>;
+    var   zero_a  : logic           ;
+    var   zero_b  : logic           ;
+    var   inf_a   : logic           ;
+    var   inf_b   : logic           ;
+    var   nan_a   : logic           ;
+    var   nan_b   : logic           ;
+    var   snan_a  : logic           ;
+    var   snan_b  : logic           ;
+    inst unpack_a: fp_unpack #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_value: a      ,
+        o_exp  : exp_a  ,
+        o_sig  : o_sig_a,
+        o_zero : zero_a ,
+        o_inf  : inf_a  ,
+        o_nan  : nan_a  ,
+        o_snan : snan_a ,
+    );
+    inst unpack_b: fp_unpack #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_value: b      ,
+        o_exp  : exp_b  ,
+        o_sig  : o_sig_b,
+        o_zero : zero_b ,
+        o_inf  : inf_b  ,
+        o_nan  : nan_b  ,
+        o_snan : snan_b ,
+    );
+
+    const BIAS: logic<EXP_BITS> = ((1 << (EXP_WIDTH - 1)) - 1) as EXP_BITS;
+    assign o_exp = (exp_a as EXP_BITS) + (exp_b as EXP_BITS) - BIAS + 1;
+
+    let indeterminate: logic = (inf_a && zero_b) || (inf_b && zero_a);
+    // Both datapaths carry {sign, NaN, infinity, zero, invalid} with the significand.
+    assign o_special = {
+        a[msb] ^ b[msb], nan_a || nan_b || indeterminate, inf_a || inf_b, zero_a || zero_b,
+        snan_a || snan_b || indeterminate
+    };
+}
+
+// Left-justify the full-precision product, adjust the biased exponent,
+// and collapse the low bits into a sticky bit for the single final rounding.
+module fp_mul_normalize #(
+    param EXP_WIDTH : u32 = 8 ,
+    param FRAC_WIDTH: u32 = 23,
+) (
+    i_product: input  logic       <2 * (FRAC_WIDTH + 1)>                ,
+    i_exp    : input  logic       <fp_internal_pkg::exp_bits(EXP_WIDTH)>,
+    o_exp    : output signed logic<fp_internal_pkg::exp_bits(EXP_WIDTH)>,
+    o_sig    : output logic       <FRAC_WIDTH + 4>                      ,
+) {
+    const EXP_BITS    : u32                         = fp_internal_pkg::exp_bits(EXP_WIDTH);
+    const PRODUCT_BITS: u32                         = 2 * (FRAC_WIDTH + 1);
+    var   normalized  : logic<PRODUCT_BITS>        ;
+    var   shift       : logic<$clog2(PRODUCT_BITS)>;
+    inst normalize: fp_normalize #(
+        WIDTH: PRODUCT_BITS,
+    ) (
+        i_sig  : i_product ,
+        o_sig  : normalized,
+        o_shift: shift     ,
+    );
+    assign o_exp = i_exp - (shift as EXP_BITS);
+    let sticky: logic = normalized[FRAC_WIDTH - 2:0] != 0;
+    assign o_sig = {normalized[PRODUCT_BITS - 1:FRAC_WIDTH - 1], sticky};
+}

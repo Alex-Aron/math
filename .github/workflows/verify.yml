@@ -21,6 +21,8 @@ jobs:
       - run: veryl test --seed 42
       - run: veryl test --4state --seed 42
       - run: python3 -B scripts/test_bench.py
+      - run: python3 -B scripts/test_report_ppa.py
+      - run: python3 scripts/test_fp.py --verilator
       - name: Check benchmark projects
         run: |
           for project in bench/adder bench/mul; do
@@ -32,6 +34,9 @@ jobs:
       - name: Test exported SystemVerilog
         run: |
           cd target/sv-export
+          for top in fp_add_sub fp_mul fp_div fp_compare fp_pipe_add_sub fp_pipe_mul; do
+            verilator --lint-only --top-module "math_${top}" -F math.f
+          done
           verilator --lint-only --top-module math_mul_pipe_wallace -GA_WIDTH=64 -GB_WIDTH=64 -GLATENCY=4 "-GA_SIGNED=1'b1" "-GB_SIGNED=1'b1" -F math.f
           verilator --binary --timing -j 2 --top-module registered_mul_tb --Mdir ../sv-smoke -F math.f ../../examples/systemverilog/registered_mul_tb.sv
           ../sv-smoke/Vregistered_mul_tb

@@ -2,7 +2,7 @@
 """Run the arithmetic synthesis matrix and retain each raw tool report."""
 
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
 from pathlib import Path
@@ -65,7 +65,8 @@ def multiplier(architecture, a_width, b_width, signed_a=False, sequential=False,
 
 def fp_cases(exponent, fraction, modules):
     width = 1 + exponent + fraction
-    parameters = {"EXP_WIDTH": exponent, "FRAC_WIDTH": fraction}
+    preset = {(5, 10): "FP16", (8, 23): "FP32", (8, 7): "BF16"}[exponent, fraction]
+    parameters = {"FORMAT": f"math::fp_pkg::{preset}"}
     for module in modules:
         ports = {"a": f"input logic<{width}>", "b": f"input logic<{width}>", "o_invalid": "output logic"}
         if module == "fp_compare":
@@ -77,15 +78,31 @@ def fp_cases(exponent, fraction, modules):
                 ports["i_subtract"] = "input logic"
             if module == "fp_div":
                 ports["o_div_zero"] = "output logic"
-        yield Case(f"{module}_{width}", module, parameters, ports, "combinational")
+        suffix = "bf16" if preset == "BF16" else str(width)
+        yield Case(f"{module}_{suffix}", module, parameters, ports, "combinational")
         if module in ("fp_add_sub", "fp_mul"):
             pipeline = module.replace("fp_", "fp_pipe_")
             clocked = {**ports, "clk": "input clock", "rst": "input reset",
                        "i_valid": "input logic", "o_valid": "output logic"}
             for latency in range(1, 6):
-                yield Case(f"{pipeline}_{width}_l{latency}", pipeline,
+                yield Case(f"{pipeline}_{suffix}_l{latency}", pipeline,
                            {**parameters, "LATENCY": latency},
                            clocked, "fixed_latency")
+
+
+def fp_multiplier_cases():
+    # Compare the same significand architectures combinationally and at
+    # the default latency. The main sweep already covers inferred FP16/32.
+    for exponent, fraction in ((5, 10), (8, 7), (8, 23)):
+        for case in fp_cases(exponent, fraction, ("fp_mul",)):
+            if case.parameters.get("LATENCY", 3) != 3:
+                continue
+            if (exponent, fraction) == (8, 7):
+                yield case
+            for kind in MULTIPLIERS:
+                if kind != "inferred":
+                    yield replace(case, top=f"{case.top}_{kind}",
+                                  parameters={**case.parameters, "KIND": f"math::mul_pkg::mul_kind::{kind.upper()}"})
 
 
 def smoke_cases():
@@ -131,6 +148,7 @@ def cases():
         for signed in (False, True):
             yield multiplier("iter_shift_add", width, width, signed_a=signed, signed_b=signed, sequential=True)
     yield from smoke_cases()
+    yield from fp_multiplier_cases()
     yield from fp_cases(8, 23, ("fp_add_sub", "fp_mul"))
 
 

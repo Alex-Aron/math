@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import bench
-from test_fp import Binary
+from test_fp import Binary, PRESETS
 
 
 class GateNetlist:
@@ -122,6 +122,42 @@ class BenchTests(unittest.TestCase):
         data = re.findall(r"ff\d+ .* <= \([^)]*\) (n\d+) ", ir)
         self.assertEqual(len(data), 87 + 32 + 2)
         self.assertFalse({"n0", "n1"}.intersection(data), "constant input to pipeline register")
+
+    def test_signed_wallace_pipeline(self):
+        case = bench.multiplier("pipe_wallace", 8, 8, signed_a=True, signed_b=True, sequential=True)
+        dut = GateNetlist(self.gate_ir(case))
+        stream = [(-128, -128), (-128, -1), (127, -128), (-1, -1), (0, -1), (127, 127)]
+        for edge, (a, b) in enumerate(stream + [(0, 0)] * 2):
+            out = dut.step(a=a & 255, b=b & 255, i_valid=edge < len(stream))
+            self.assertEqual(out["o_valid"], edge >= 2)
+            if edge >= 2:
+                x, y = stream[edge - 2]
+                self.assertEqual(out["p"], (x * y) & 0xffff, (x, y))
+
+    def test_fp_multiplier_kinds(self):
+        formats = {f"math::fp_pkg::{name}": Binary(*widths) for widths, name in PRESETS.items()}
+        for case in bench.fp_multiplier_cases():
+            with self.subTest(top=case.top):
+                fmt = formats[case.parameters["FORMAT"]]
+                dut = GateNetlist(self.gate_ir(case))
+                latency = case.parameters.get("LATENCY", 0)
+                pending = [None] * latency
+                # Same bit patterns exercise distinct FP16/BF16 interpretations.
+                one = fmt.bias * fmt.hidden
+                stream = [(0x3c00, 0x3c00), (one - 1, one - 1), (fmt.sign, fmt.inf),
+                          (fmt.inf - 1, one + fmt.hidden), (1, one + 1),
+                          (fmt.sign | (one + 1), one - 1), (fmt.inf + 1, 1)]
+                for edge, (a, b) in enumerate(stream + [(0, 0)] * latency):
+                    control = {"i_valid": edge < len(stream)} if latency else {}
+                    out = dut.step(a=a, b=b, **control)
+                    pending.append(fmt.reference("mul", a, b))
+                    expected = pending.pop(0)
+                    if latency:
+                        self.assertEqual(out["o_valid"], expected is not None)
+                    if expected is not None:
+                        flags = (out["o_invalid"] << 4 | out["o_overflow"] << 2 |
+                                 out["o_underflow"] << 1 | out["o_inexact"])
+                        self.assertEqual((out["o_result"], flags), expected, f"edge={edge}")
 
     def test_fp_nan_exponent(self):
         # In Veryl 0.23.0 an inline exp == '1 passes simulation but can

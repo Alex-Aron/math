@@ -35,7 +35,7 @@ Use the [README](README.md) for the public API, examples, and measured configura
 | [`src/mul/registered/`](src/mul/registered/), [`src/mul/iter_mul/`](src/mul/iter_mul/) | Registered products, split Wallace pipeline, and iterative shift-and-add | [Sequential products](examples/test_mul_seq.veryl) |
 | [`src/div/`](src/div/), [`src/sqrt/`](src/sqrt/) | Restoring division and digit-by-digit square root | [Integer operations](examples/test_integer.veryl) |
 | [`src/fixed/`](src/fixed/), [`src/reduce/`](src/reduce/), [`src/dsp/`](src/dsp/) | Fixed-point conversion, Wallace reduction, MAC, and dot product | [Fixed point and DSP](examples/test_fixed_dsp.veryl) |
-| [`src/fp/`](src/fp/) | Binary formats, combinational operations, pipelines, and private helpers | [Formats](examples/test_fp_formats.veryl), [arithmetic](examples/test_fp.veryl), [comparison](examples/test_fp_compare.veryl), [pipelines](examples/test_fp_pipe.veryl) |
+| [`src/fp/`](src/fp/) | [`fp_pkg`](src/fp/fp_pkg.veryl), [combinational operations](src/fp/comb/), [pipelines and prototypes](src/fp/registered/), and [private helpers](src/fp/internal/) | [Formats](examples/test_fp_formats.veryl), [arithmetic](examples/test_fp.veryl), [comparison](examples/test_fp_compare.veryl), [pipelines](examples/test_fp_pipe.veryl) |
 
 - [`bench/adder/`](bench/adder/) and [`bench/mul/`](bench/mul/) are independent Veryl projects with local path dependencies. They exercise public interfaces through concrete synthesis tops.
 - [`scripts/`](scripts/) contains the synthesis matrix, gate and floating-point checks, grouped API documentation builder, and SystemVerilog exporter.
@@ -52,14 +52,14 @@ External projects use `math::`, as in `math::mul_dadda`. Reserve `$std::` for th
 | [`pipe_multiplier`](src/mul/registered/pipe_multiplier.veryl) | `mul_pipe_inferred`, `mul_pipe_wallace` |
 | [`iter_multiplier`](src/mul/iter_mul/iter_multiplier.veryl) | `mul_iter_shift_add` |
 | [`iter_divider`](src/div/iter_divider.veryl) | `div_restoring` |
-| [`pipe_fp_add_sub`](src/fp/pipe_fp_add_sub.veryl) | `fp_pipe_add_sub` |
-| [`pipe_fp_multiplier`](src/fp/pipe_fp_multiplier.veryl) | `fp_pipe_mul` |
+| [`pipe_fp_add_sub`](src/fp/registered/pipe_fp_add_sub.veryl) | `fp_pipe_add_sub` |
+| [`pipe_fp_multiplier`](src/fp/registered/pipe_fp_multiplier.veryl) | `fp_pipe_mul` |
 
 - Preserve port names, parameter semantics, output widths, and timing within each prototype. Verify interchangeable implementations in a real generic consumer, such as the [adder](bench/adder/src/bench_adder.veryl) or [multiplier](bench/mul/src/bench_mul.veryl) benchmark.
 - Keep direct instantiation with named parameters available. `full_add` and `full_mul` select built-in architectures at elaboration through `adder_pkg::adder_kind` and `mul_pkg::mul_kind`. `mul_registered` adds `KIND` to the fixed-latency interface and is a standalone wrapper. Avoid premature selectors or global configuration packages.
 - Use `snake_case` for files, modules, and signals. Use `UPPER_SNAKE_CASE` for parameters, constants, and enum members. Preserve shared names such as `a`, `b`, `p`, `clk`, and `rst`. Prefix additional inputs with `i_` and outputs with `o_`.
 - Name architectures descriptively, as in `add_brent_kung` and `mul_booth4`. Use `_inferred` for native operator baselines.
-- Floating-point modules use `math::fp_*` and their pipeline prototypes use `math::pipe_fp_*`. Keep format definitions in `math::fp_pkg`. The combinational operations currently have one implementation each. If you add a second architecture, consider a shared prototype and keep format selection independent of architecture selection.
+- Floating-point modules use `math::fp_*` and their pipeline prototypes use `math::pipe_fp_*`. Keep format definitions in `math::fp_pkg`. Both FP multipliers use `mul_pkg::mul_kind` for the unsigned significand product through `full_mul`. Keep `FORMAT` independent of `KIND`. A change to `pipe_fp_multiplier` also affects external generic implementations.
 
 ### Sequential timing
 
@@ -98,9 +98,10 @@ All integer multipliers take independent positive `A_WIDTH` and `B_WIDTH` (defau
 ### Binary floating point
 
 - Preserve [`fp_pkg`](src/fp/fp_pkg.veryl) presets `FP16`, `BF16`, `FP32` (default), and `FP64`. `FORMAT` supplies defaults for `EXP_WIDTH` (2–11) and `FRAC_WIDTH` (2–52). Each explicit width overrides its field. Pack sign, biased exponent, and fraction in descending significance. Test equal-width formats with different encodings.
+- `fp_pkg::round_kind` defines rounding policies for consumers. FP modules implement only `NEAREST_EVEN`. Keep these semantics distinct from `fixed_pkg::round_kind`.
 - Preserve gradual underflow and round once to nearest, ties to even. Overflow produces signed infinity with inexact. Underflow requires an inexact zero or subnormal after rounding. Exact subnormals raise neither flag.
 - Return canonical positive quiet NaN for NaN inputs and invalid arithmetic. Signaling NaNs raise invalid. Comparison treats signed zeros as equal and any NaN as unordered. Verify [operation-specific exceptions](README.md#encoding-and-exceptions), result bits, and flags independently. Do not claim IEEE 754 compliance without conformance evidence.
-- Match the combinational results and flags in both pipelines. Register `i_subtract` with the corresponding operands. Review the [stage table](README.md#floating-point-pipelines) before changing register placement.
+- Match the combinational results and flags in both pipelines. Keep subtraction control aligned with the operands. Reset only the valid bits. Ignore data and flags when `o_valid` is low. Review the [stage table](README.md#floating-point-pipelines) before changing register placement.
 
 ## RTL implementation
 
@@ -137,12 +138,13 @@ veryl test --seed 42
 veryl test --4state --seed 42
 veryl build
 python3 -B scripts/test_bench.py
+python3 -B scripts/test_report_ppa.py
 python3 scripts/build_docs.py
 ```
 
 | Change | Additional checks |
 | --- | --- |
-| Floating point | Run `veryl test --seed 42 -t test_fp` for focused feedback. Run `python3 scripts/test_fp.py` with Python 3.10+ and Icarus Verilog for seven-format SystemVerilog checks against exact rationals. |
+| Floating point | Run `veryl test --seed 42 -t test_fp` for focused feedback. Run `python3 scripts/test_fp.py` with Python 3.10+ and Icarus Verilog for seven-format SystemVerilog checks against exact rationals, including FP16 `DADDA`. CI runs `python3 scripts/test_fp.py --verilator` and lints each FP top. |
 | Public API or integration | Run `veryl fmt --check` and `veryl check` in both benchmark projects. Follow the [SystemVerilog example](README.md#systemverilog-integration) and [CI workflow](.github/workflows/verify.yml) for export, lint, and simulation. |
 | New module family | Check the source grouping in [`scripts/build_docs.py`](scripts/build_docs.py) and confirm the generated navigation under `doc/`. |
 | Synthesis | Check the gate regressions in [`scripts/test_bench.py`](scripts/test_bench.py). Add a comparable smoke top and run it with concrete parameters. |

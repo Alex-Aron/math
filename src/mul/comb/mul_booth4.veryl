@@ -5,13 +5,20 @@
 /// Each overlapping triplet of multiplier bits selects 0, +/-a, or +/-2*a.
 /// An unsigned multiplier has a leading zero before recoding.
 pub module mul_booth4 for comb_multiplier #(
-    param A_WIDTH : u32   = 16   ,
-    param B_WIDTH : u32   = 16   ,
+    /// Width of each first factor in bits (at least one).
+    param A_WIDTH: u32 = 16,
+    /// Width of each second factor in bits (at least one).
+    param B_WIDTH: u32 = 16,
+    /// Interpret `a` as two's complement when true.
     param A_SIGNED: bbool = false,
+    /// Interpret `b` as two's complement when true.
     param B_SIGNED: bbool = false,
 ) (
-    a: input  logic<A_WIDTH>          ,
-    b: input  logic<B_WIDTH>          ,
+    /// First factor.
+    a: input logic<A_WIDTH>,
+    /// Second factor.
+    b: input logic<B_WIDTH>,
+    /// Exact full-width product.
     p: output logic<A_WIDTH + B_WIDTH>,
 ) {
     const P_WIDTH: u32                   = A_WIDTH + B_WIDTH;

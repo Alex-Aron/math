@@ -1,0 +1,50 @@
+/// Fixed-latency binary floating-point multiplication.
+///
+/// Operands and result pack sign, biased exponent (2..=11 bits) and fraction
+/// (2..=52 bits). Round to nearest with ties to even and gradual underflow.
+/// Signaling NaNs and invalid operations raise o_invalid. NaN results are
+/// canonical positive quiet NaNs. Overflow returns signed infinity and sets
+/// o_inexact. Underflow requires an inexact zero or subnormal after rounding.
+///
+/// Non-NaN results use the XOR of the operand signs, including zero and
+/// infinity. Zero times infinity raises o_invalid.
+///
+/// LATENCY >= 1. An input accepted at edge n can be captured with its
+/// exception flags at edge n + LATENCY. Accepts one input per cycle with
+/// no backpressure. Reset flushes all pending valid bits. Continuous streams
+/// may omit both valid ports and count LATENCY clocks from the first sample.
+pub proto module pipe_fp_multiplier #(
+    /// Named format from fp_pkg. Explicit width parameters override its defaults.
+    param FORMAT: fp_pkg::fp = fp_pkg::FP32,
+    /// Stored exponent bits (2 through 11). Overrides the format's exponent width.
+    param EXP_WIDTH: u32 = fp_pkg::exp_width(FORMAT),
+    /// Stored fraction bits (2 through 52). Overrides the format's fraction width.
+    param FRAC_WIDTH: u32 = fp_pkg::frac_width(FORMAT),
+    /// Cycles from input sampling to downstream capture. Must be at least one.
+    param LATENCY: u32 = 3,
+    /// Architecture for the exact unsigned significand product. Defaults to inferred.
+    param KIND: mul_pkg::mul_kind = mul_pkg::mul_kind::INFERRED,
+) (
+    /// Sampling clock.
+    clk: input clock,
+    /// Flush pending validity according to `[build].reset_type`.
+    rst: input reset,
+    /// High for a valid input sample. Defaults high for continuous streams.
+    i_valid: input logic = 1'b1,
+    /// First packed floating-point operand.
+    a: input logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Second packed floating-point operand.
+    b: input logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// High when the output and any associated flags are valid.
+    o_valid: output logic = _,
+    /// Packed result rounded to nearest, ties to even.
+    o_result: output logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Signaling NaN input or invalid arithmetic operation.
+    o_invalid: output logic,
+    /// Rounded magnitude exceeds the finite range.
+    o_overflow: output logic,
+    /// Inexact result with a zero exponent after rounding.
+    o_underflow: output logic,
+    /// Finite rounding loss or overflow.
+    o_inexact: output logic,
+);

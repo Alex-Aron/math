@@ -71,6 +71,30 @@ module test_fp_exhaustive {
     var sum       : logic<11>;
     var product   : logic<11>;
     var quotient  : logic<11>;
+    import mul_pkg::mul_kind;
+    const KINDS     : mul_kind     [4] = '{mul_kind::ARRAY, mul_kind::WALLACE, mul_kind::DADDA, mul_kind::BOOTH4};
+    var   structural: logic   <11> [4];
+    for k in 0..4 :kind {
+        var bits          : logic<6>;
+        var invalid_flag  : logic   ;
+        var overflow_flag : logic   ;
+        var underflow_flag: logic   ;
+        var inexact_flag  : logic   ;
+        inst multiply: fp_mul #(
+            EXP_WIDTH : 3       ,
+            FRAC_WIDTH: 2       ,
+            KIND      : KINDS[k],
+        ) (
+            a                          ,
+            b                          ,
+            o_result   : bits          ,
+            o_invalid  : invalid_flag  ,
+            o_overflow : overflow_flag ,
+            o_underflow: underflow_flag,
+            o_inexact  : inexact_flag  ,
+        );
+        assign structural[k] = {invalid_flag, 1'b0, overflow_flag, underflow_flag, inexact_flag, bits};
+    }
     inst dut: fp_test_case #( EXP_WIDTH: 3, FRAC_WIDTH: 2 ) ( a, b, i_subtract, sum, product, quotient );
 
     // E3M2 magnitudes in units of 1/16. Include a hypothetical next
@@ -153,6 +177,17 @@ module test_fp_exhaustive {
                         expected_sum,
                         sum,
                     );
+                    for k in 0..4 {
+                        $assert(
+                            structural[k] == expected_product,
+                            "E3M2 kind=%d a=%h b=%h expected=%h got=%h",
+                            KINDS[k],
+                            a,
+                            b,
+                            expected_product,
+                            structural[k],
+                        );
+                    }
                     $assert(
                         product == expected_product,
                         "E3M2 mul a=%h b=%h expected=%h got=%h",

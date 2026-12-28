@@ -1,0 +1,118 @@
+/// Combinational binary addition (i_subtract low) or subtraction (high).
+/// Exact cancellation gives +0. Adding two effective negative zeros gives
+/// -0. Signaling NaNs and opposite effective infinities set o_invalid.
+///
+/// Packed operands and result have 1 + EXP_WIDTH + FRAC_WIDTH bits.
+/// Fields are sign, exponent (2..=11 bits, bias 2**(EXP_WIDTH-1) - 1),
+/// and fraction (2..=52 bits). Supports gradual subnormals and rounds
+/// once to nearest, ties to even. Overflow gives signed infinity and
+/// sets o_overflow and o_inexact. Underflow requires an inexact result
+/// that is zero or subnormal after rounding. NaNs and invalid operations
+/// return a positive quiet NaN with just the high fraction bit set.
+pub module fp_add_sub #(
+    /// Named format from fp_pkg. Explicit width parameters override its defaults.
+    param FORMAT: fp_pkg::fp = fp_pkg::FP32,
+    /// Stored exponent bits (2 through 11). Overrides the format's exponent width.
+    param EXP_WIDTH: u32 = fp_pkg::exp_width(FORMAT),
+    /// Stored fraction bits (2 through 52). Overrides the format's fraction width.
+    param FRAC_WIDTH: u32 = fp_pkg::frac_width(FORMAT),
+) (
+    /// First packed floating-point operand.
+    a: input logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Second packed floating-point operand.
+    b: input logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Select subtraction when high or addition when low.
+    i_subtract: input logic,
+    /// Packed result rounded to nearest, ties to even.
+    o_result: output logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Signaling NaN input or invalid arithmetic operation.
+    o_invalid: output logic,
+    /// Rounded magnitude exceeds the finite range.
+    o_overflow: output logic,
+    /// Inexact result with a zero exponent after rounding.
+    o_underflow: output logic,
+    /// Finite rounding loss or overflow.
+    o_inexact: output logic,
+) {
+    var larger     : logic<FRAC_WIDTH + 1>;
+    var smaller    : logic<FRAC_WIDTH + 1>;
+    var max_exp    : logic<EXP_WIDTH>     ;
+    var distance   : logic<EXP_WIDTH>     ;
+    var subtract   : logic                ;
+    var sign_larger: logic                ;
+    var sign_zero  : logic                ;
+    var nan        : logic                ;
+    var inf        : logic                ;
+    inst prepare: fp_add_prepare #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        a                         ,
+        b                         ,
+        i_subtract                ,
+        o_larger     : larger     ,
+        o_smaller    : smaller    ,
+        o_exp        : max_exp    ,
+        o_distance   : distance   ,
+        o_subtract   : subtract   ,
+        o_sign_larger: sign_larger,
+        o_sign_zero  : sign_zero  ,
+        o_invalid                 ,
+        o_nan        : nan        ,
+        o_inf        : inf        ,
+    );
+
+    var aligned: logic<FRAC_WIDTH + 4>;
+    inst align: fp_add_align #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_smaller : smaller ,
+        i_distance: distance,
+        o_aligned : aligned ,
+    );
+
+    var magnitude: logic<FRAC_WIDTH + 5>;
+    inst add_magnitude: fp_add_magnitude #(
+        FRAC_WIDTH  ,
+    ) (
+        i_larger   : larger   ,
+        i_aligned  : aligned  ,
+        i_subtract : subtract ,
+        o_magnitude: magnitude,
+    );
+
+    var sig     : logic       <FRAC_WIDTH + 4>                      ;
+    var exponent: signed logic<fp_internal_pkg::exp_bits(EXP_WIDTH)>;
+    var sign    : logic                                             ;
+    var zero    : logic                                             ;
+    inst normalize: fp_add_normalize #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_magnitude  : magnitude  ,
+        i_exp        : max_exp    ,
+        i_sign_larger: sign_larger,
+        i_sign_zero  : sign_zero  ,
+        o_sig        : sig        ,
+        o_exp        : exponent   ,
+        o_sign       : sign       ,
+        o_zero       : zero       ,
+    );
+
+    inst pack: fp_round_pack #(
+        EXP_WIDTH   ,
+        FRAC_WIDTH  ,
+    ) (
+        i_sign     : sign    ,
+        i_exp      : exponent,
+        i_sig      : sig     ,
+        i_nan      : nan     ,
+        i_inf      : inf     ,
+        i_zero     : zero    ,
+        o_result             ,
+        o_overflow           ,
+        o_underflow          ,
+        o_inexact            ,
+    );
+}

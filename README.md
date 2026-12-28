@@ -6,14 +6,14 @@
 
 The [CI workflow](.github/workflows/verify.yml) uses **Veryl 0.23.0**. Choose one dependency in your project's `Veryl.toml`.
 
-**Released version.** [Veryl.pub](Veryl.pub) records 0.2.1 as the latest release.
+**GitHub dependency.** Pin 0.3.0 for [binary floating point](#binary-floating-point) and the Veryl synthesis fixes for `add_carry_skip` and `div_restoring`. [Veryl.pub](Veryl.pub) maps published versions to Git revisions.
 
 ```toml
 [dependencies]
-math = { github = "Alex-Aron/math", version = "=0.2.1" }
+math = { github = "Alex-Aron/math", version = "=0.3.0" }
 ```
 
-**Local checkout.** Use a path dependency for [floating point](#binary-floating-point) and the Veryl synthesis fixes for `add_carry_skip` and `div_restoring`. These changes postdate 0.2.1 even though [Veryl.toml](Veryl.toml) still lists that version. This example assumes sibling project directories.
+**Local checkout.** Use a path dependency to test changes directly from a sibling checkout.
 
 ```toml
 [dependencies]
@@ -214,7 +214,11 @@ module scaled_dot (
 
 Floating-point modules use the `fp_` prefix directly under `math::`. For example, `math::add_sub` and `math::fp_add_sub` both use `i_subtract` to select subtraction. The integer unit wraps its result and reports carry, borrow, and overflow. The floating-point unit rounds to the selected format and reports floating-point exceptions.
 
-Each combinational floating-point operation has one implementation. `FORMAT` selects the number representation. Integer wrappers such as `full_mul` use `KIND` to select a hardware architecture. Both `fp_mul` and `fp_pipe_mul` use [`mul_inferred`](src/mul/comb/mul_inferred.veryl) internally for the unsigned significand product.
+### Multiplier architecture
+
+`fp_mul` and `fp_pipe_mul` accept the same [`math::mul_pkg::mul_kind`](src/mul/comb/mul_pkg.veryl) as `full_mul`. Choose `INFERRED` (default), `ARRAY`, `WALLACE`, `DADDA`, or `BOOTH4` with `KIND`. The selection happens at elaboration and preserves the result, flags, and pipeline latency.
+
+The FP logic unpacks the operands, handles signs and exponents, then normalizes and rounds the exact product. Inside that logic, [`full_mul`](src/mul/comb/full_mul.veryl) multiplies two unsigned significands of `FRAC_WIDTH + 1` bits each. The leading bit is one for normal numbers and zero for subnormals. For example, FP32 uses a 24 × 24 integer multiplier with a 48-bit product. See the [architecture estimates](#floating-point-multiplier-estimates).
 
 ### Formats
 
@@ -227,7 +231,7 @@ The four combinational modules and two [pipelines](#floating-point-pipelines) ta
 | `FP32` (default) | `fp32` | 32 | 8 | 23 |
 | `FP64` | `fp64` | 64 | 11 | 52 |
 
-Use the uppercase constant to select the arithmetic and the lowercase alias to declare packed signals. FP16 and BF16 both occupy 16 bits, so the port width alone cannot select the format.
+Use the uppercase constant to select the arithmetic and the lowercase alias to declare packed signals. FP16 and BF16 both occupy 16 bits, so the port width alone cannot select the format. This example uses a Dadda tree for the 8 × 8 BF16 significand product.
 
 ```veryl
 module bfloat_product (
@@ -240,7 +244,8 @@ module bfloat_product (
     o_inexact  : output logic             ,
 ) {
     inst product: math::fp_mul #(
-        FORMAT: math::fp_pkg::BF16,
+        FORMAT: math::fp_pkg::BF16            ,
+        KIND  : math::mul_pkg::mul_kind::DADDA,
     ) (
         a            ,
         b            ,
@@ -257,20 +262,32 @@ For a configurable wrapper, declare `param FORMAT: math::fp_pkg::fp = math::fp_p
 
 For custom formats, set `EXP_WIDTH` (2–11) and `FRAC_WIDTH` (2–52). Each explicit width overrides the corresponding default from `FORMAT`. The packed width is `1 + EXP_WIDTH + FRAC_WIDTH`. When overriding a width, size the ports from the effective widths.
 
+The following helpers take a format in `math::fp_pkg`. They use the supplied format, so independent width overrides on a module do not affect their return values.
+
+| Helper | Result | Example for `FP16` |
+| --- | --- | --- |
+| `width(format)` | Packed bits including sign | 16 |
+| `exp_width(format)`, `frac_width(format)` | Stored field widths | 5, 10 |
+| `bias(format)` | Exponent bias | 15 |
+| `precision(format)` | Significand bits including the implicit bit | 11 |
+| `inf(format)`, `qnan(format)` | Positive infinity and canonical quiet NaN, zero-extended to 64 bits | `0x7c00`, `0x7e00` |
+
 ### Combinational operations
 
 | Module | Operation |
 | --- | --- |
-| [`math::fp_add_sub`](src/fp/fp_add_sub.veryl) | `a + b` when `i_subtract` is low, `a - b` when high. Exact cancellation gives +0. Two negative zeros after applying the operation give −0. |
-| [`math::fp_mul`](src/fp/fp_mul.veryl) | `a * b` using the full significand product. For non-NaN results, the sign is the XOR of the inputs, including zero and infinity. |
-| [`math::fp_div`](src/fp/fp_div.veryl) | `a / b` using unrolled restoring division. The sign follows the same XOR rule. A finite nonzero dividend over zero returns signed infinity and sets `o_div_zero`. Infinity over zero returns signed infinity without raising this flag. |
-| [`math::fp_compare`](src/fp/fp_compare.veryl) | Exactly one of `o_lt`, `o_eq`, `o_gt`, and `o_unordered` is high. Signed zeros compare equal. Either NaN makes the comparison unordered. |
+| [`math::fp_add_sub`](src/fp/comb/fp_add_sub.veryl) | `a + b` when `i_subtract` is low, `a - b` when high. Exact cancellation gives +0. Two negative zeros after applying the operation give −0. |
+| [`math::fp_mul`](src/fp/comb/fp_mul.veryl) | `a * b` using the full significand product. For non-NaN results, the sign is the XOR of the inputs, including zero and infinity. |
+| [`math::fp_div`](src/fp/comb/fp_div.veryl) | `a / b` using unrolled restoring division. The sign follows the same XOR rule. A finite nonzero dividend over zero returns signed infinity and sets `o_div_zero`. Infinity over zero returns signed infinity without raising this flag. |
+| [`math::fp_compare`](src/fp/comb/fp_compare.veryl) | Exactly one of `o_lt`, `o_eq`, `o_gt`, and `o_unordered` is high. Signed zeros compare equal. Either NaN makes the comparison unordered. |
 
 ### Encoding and exceptions
 
 For exponent field `e` and fraction field `f`, let `bias = 2^(EXP_WIDTH - 1) - 1` and `t = f / 2^FRAC_WIDTH`. Normal magnitudes are `(1 + t) * 2^(e - bias)`. An exponent of zero gives `t * 2^(1 - bias)`, including signed zero and subnormals. An all-ones exponent denotes infinity when the fraction is zero. Otherwise it denotes a NaN, quiet when the high fraction bit is set and signaling when clear.
 
-Arithmetic rounds once to nearest, breaking ties toward even. Overflow returns signed infinity and sets both `o_overflow` and `o_inexact`. Otherwise `o_inexact` reports finite rounding loss. `o_underflow` requires both inexactness and a zero exponent after rounding. Exact subnormals raise no flags. Flags belong to the same operation as the result. In a pipeline, read them with `o_valid` high.
+Arithmetic rounds once to nearest, breaking ties toward even. The `math::fp_pkg::round_kind` enum defines `NEAREST_EVEN`, `NEAREST_AWAY`, `TOWARD_ZERO`, `TOWARD_POSITIVE`, and `TOWARD_NEGATIVE` for consumers. FP modules currently implement only `NEAREST_EVEN` and have no rounding-mode parameter.
+
+Overflow returns signed infinity and sets both `o_overflow` and `o_inexact`. Otherwise `o_inexact` reports finite rounding loss. `o_underflow` requires both inexactness and a zero exponent after rounding. Exact subnormals raise no flags. Flags belong to the same operation as the result. In a pipeline, read them with `o_valid` high.
 
 All six modules set `o_invalid` for a signaling NaN. Invalid arithmetic also includes opposite infinities in an effective sum, zero times infinity, zero divided by zero, and infinity divided by infinity. Invalid arithmetic and NaN inputs produce a positive quiet NaN with only the high fraction bit set. The library implements this specific rounding and NaN policy and makes no IEEE 754 conformance claim.
 
@@ -293,9 +310,9 @@ inst quotient: math::fp_div #(
 
 ### Floating-point pipelines
 
-[`math::fp_pipe_add_sub`](src/fp/fp_pipe_add_sub.veryl) implements [`math::pipe_fp_add_sub`](src/fp/pipe_fp_add_sub.veryl). [`math::fp_pipe_mul`](src/fp/fp_pipe_mul.veryl) implements [`math::pipe_fp_multiplier`](src/fp/pipe_fp_multiplier.veryl). Each accepts **one operation per clock**. The result and four exception flags match the corresponding combinational module bit for bit. The adder samples `i_subtract` with the operands, so successive inputs can alternate between addition and subtraction.
+[`math::fp_pipe_add_sub`](src/fp/registered/fp_pipe_add_sub.veryl) implements [`math::pipe_fp_add_sub`](src/fp/registered/pipe_fp_add_sub.veryl). [`math::fp_pipe_mul`](src/fp/registered/fp_pipe_mul.veryl) implements [`math::pipe_fp_multiplier`](src/fp/registered/pipe_fp_multiplier.veryl). Each accepts **one operation per clock**. The result and four exception flags match the corresponding combinational module bit for bit. The adder samples `i_subtract` with the operands, so successive inputs can alternate between addition and subtraction.
 
-`LATENCY` defaults to 3 and must be at least 1. A sample accepted with `i_valid` high at edge `n` can be captured downstream with `o_valid` high at edge `n + LATENCY`. For example, with the default latency, samples at edges 0, 1, and 3 produce transfers at edges 3, 4, and 6. The bubble at edge 2 reappears at edge 5. Reset discards all pending samples. There is no backpressure. Continuous streams may omit both valid ports and count clocks after reset.
+`LATENCY` defaults to 3 and must be at least 1. A sample accepted with `i_valid` high at edge `n` can be captured downstream with `o_valid` high at edge `n + LATENCY`. For example, with the default latency, samples at edges 0, 1, and 3 produce transfers at edges 3, 4, and 6. The bubble at edge 2 reappears at edge 5. Reset clears only the valid bits and discards all pending samples. Ignore the result and flags while `o_valid` is low, including during pipeline fill after reset. There is no backpressure. Continuous streams may omit both valid ports and count clocks after reset.
 
 This instance uses the default binary32 format.
 
@@ -327,7 +344,7 @@ All configurations register the rounded result. The table shows the **additional
 | 4 | Magnitude sorting, alignment, normalization | Unpacking, full product, normalization |
 | 5 | Magnitude sorting, alignment, significand arithmetic, normalization | Same as 4, plus one output delay |
 
-Beyond five cycles for addition or four for multiplication, extra registers delay the result and flags. The inferred significand multiplier itself occupies one stage. The [pipeline estimates](#floating-point-pipeline-estimates) compare latency settings.
+Beyond five cycles for addition or four for multiplication, extra registers delay the result and flags. Every `KIND` keeps the full significand multiplication in one stage. The [pipeline estimates](#floating-point-pipeline-estimates) compare latency settings.
 
 ## SystemVerilog integration
 
@@ -353,7 +370,7 @@ python3 scripts/build_docs.py
 python3 -m http.server --bind 127.0.0.1 --directory doc 8000
 ```
 
-Open [the local docs](http://127.0.0.1:8000/) and expand **Modules**. The sidebar and module index group adders, multipliers, division, square roots, fixed point, floating point, reductions, DSP, and primitives. Multipliers are grouped by timing contract. `veryl doc` generates the standard Veryl layout used by the registry. [Veryl documentation guide](https://doc.veryl-lang.org/book/06_development_environment/10_documentation.html) · [Registry workflow](https://github.com/veryl-lang/registry)
+Open [the local docs](http://127.0.0.1:8000/) and expand **Modules**. The sidebar and module index group adders, multipliers, division, square roots, fixed point, floating point, reductions, DSP, and primitives. Integer multipliers and floating-point operations are grouped by timing contract. `veryl doc` generates the standard Veryl layout used by the registry. [Veryl documentation guide](https://doc.veryl-lang.org/book/06_development_environment/10_documentation.html) · [Registry workflow](https://github.com/veryl-lang/registry)
 
 ## Verification and synthesis
 
@@ -368,6 +385,7 @@ veryl test --seed 42
 veryl test --4state --seed 42
 veryl build
 python3 -B scripts/test_bench.py
+python3 -B scripts/test_report_ppa.py
 ```
 
 | Check | Coverage |
@@ -375,14 +393,14 @@ python3 -B scripts/test_bench.py
 | [Adders](examples/test_add.veryl) and [compressor](examples/test_compressor_3_2.veryl) | All operands and carry inputs at widths 1–4, directed and seeded cases up to 64 bits, and all eight compressor inputs. |
 | [Multiplication](examples/test_mul_comb.veryl) and [sequential timing](examples/test_mul_seq.veryl) | Four signedness combinations across 15 width pairs, exhaustive 3 × 5 tests for every `full_mul` choice, pipeline delays, bubbles, iterative stalls, and reset. |
 | [Integer operations](examples/test_integer.veryl) and [fixed point and DSP](examples/test_fixed_dsp.veryl) | Carry, borrow, overflow, division exceptions, square-root bounds, rounding, saturation, reductions, and accumulation. |
-| [Floating-point arithmetic](examples/test_fp.veryl) and [comparison](examples/test_fp_compare.veryl) | Exhaustive six-bit arithmetic and five-bit comparisons plus binary32 cases. Run all floating-point tests with `veryl test --seed 42 -t test_fp`. |
-| [Floating-point formats](examples/test_fp_formats.veryl) | Checks all four preset widths and interprets the same input bits as FP16 and BF16 through direct and generic instances. |
+| [Floating-point arithmetic](examples/test_fp.veryl) and [comparison](examples/test_fp_compare.veryl) | Exhaustive six-bit arithmetic including all five multiplier kinds, five-bit comparisons, and directed binary32 cases. Run all floating-point tests with `veryl test --seed 42 -t test_fp`. |
+| [Floating-point formats](examples/test_fp_formats.veryl) | Checks widths, biases, precisions, infinity, and quiet NaN for all four presets and interprets the same input bits as FP16 and BF16 through direct and generic instances. |
 | [Floating-point pipelines](examples/test_fp_pipe.veryl) | Exhaustive six-bit streams at latencies 1, 2, 3, 4, 5, and 8, with bubbles, reset in flight, and directed binary16 cases using the default valid ports. Run `veryl test --seed 42 -t test_fp_pipe`. |
-| [Synthesis regressions](scripts/test_bench.py) | Carry-skip sums and carries, signed divider exceptions and backpressure, binary16 arithmetic, comparisons and exception flags, Wallace register counts, dot-product connectivity, and runner error handling. |
+| [Synthesis regressions](scripts/test_bench.py) | Carry-skip sums and carries, signed divider exceptions and backpressure, binary16 arithmetic, comparisons and exception flags, FP16, BF16, and FP32 multiplier kinds, signed Wallace products, Wallace register counts, dot-product connectivity, and runner error handling. |
 
-The gate tests use the [exact rational reference](scripts/test_fp.py) for binary16. Run `python3 scripts/test_fp.py` with Python 3.10+ and Icarus Verilog to check generated SystemVerilog across seven formats, including the three-cycle add, subtract, and multiply streams. This wider check runs separately from CI.
+The gate tests use the [exact rational reference](scripts/test_fp.py) for binary16. Run `python3 scripts/test_fp.py` with Python 3.10+ and Icarus Verilog to check generated SystemVerilog across seven formats. CI runs `python3 scripts/test_fp.py --verilator`. Both paths check three-cycle add, subtract, and multiply streams with bubbles and reset in flight. They also repeat FP16 with `KIND = DADDA`.
 
-[CI](.github/workflows/verify.yml) also checks formatting and analysis in both benchmark projects, builds the grouped API docs, and exports SystemVerilog. Verilator 5.054 lints a signed 64 × 64 Wallace pipeline and runs the [multiplier integration test](#systemverilog-integration).
+[CI](.github/workflows/verify.yml) also checks formatting and analysis in both benchmark projects, builds the grouped API docs, and exports SystemVerilog. Verilator 5.054 lints all six FP modules and a signed 64 × 64 Wallace pipeline and runs the [multiplier integration test](#systemverilog-integration).
 
 ### Veryl 0.23.0 synthesis caveats
 
@@ -394,7 +412,7 @@ In the gate dump, an inline `'1` can become the integer `1` in a comparison or c
 python3 scripts/bench.py --output target/ppa
 ```
 
-Choose a new output directory for each run. Add `--match pipe_wallace` for a subset or `--match fp_` for floating point. Use `--match fp_pipe_` for just the binary16 and binary32 latency sweeps. Add `--yosys` to check all seven structural 16-bit adders against the inferred adder using generated SystemVerilog in a temporary directory.
+Choose a new output directory for each run. Add `--match pipe_wallace` for a subset or `--match fp_` for floating point. Use `--match fp_pipe_` for all FP pipelines or `--match fp_mul_16` for the five binary16 combinational multiplier architectures. Add `--yosys` to check all seven structural 16-bit adders against the inferred adder using generated SystemVerilog in a temporary directory.
 
 The [runner](scripts/bench.py) generates a temporary project with a path dependency on this checkout.
 
@@ -402,10 +420,18 @@ The [runner](scripts/bench.py) generates a temporary project with a path depende
 | --- | --- |
 | Combinational integer | 8-, 16-, and 32-bit unsigned adders and equal-width multipliers, plus signed × unsigned 16 × 8 multipliers |
 | Sequential integer multiplication | 8 × 8 and 16 × 16, unsigned two-cycle pipelines and output-registered Wallace, signed and unsigned shift-and-add |
-| Floating point | Binary16 and binary32 add/subtract and multiply, combinational and at latencies 1–5. Binary16 also covers division and comparison. |
+| Floating point | Binary16 and binary32 add/subtract and multiply, combinational and at latencies 1–5. Binary16 also covers division and comparison. FP16, BF16, and FP32 compare all five multiplier kinds combinationally and at latency 3. |
 | Other smoke tests | Add/subtract, restoring division, square root, rescaling, Wallace sum, MAC, and dot product |
 
 `report.json` records the Git revision and dirty state, a SHA-256 digest of RTL files concatenated in path order, tool version, configuration, parameters, commands, and run status. Each raw tool report and diagnostic log lives under `raw/`. Compare results within a timing category and use an implementation tool for physical PPA.
+
+Use the [reporter](scripts/report_ppa.py) to turn a saved run into `summary.csv` and `summary.md` in a new directory. It reads the embedded reports in `report.json`.
+
+```sh
+python3 scripts/report_ppa.py target/ppa/report.json --output target/ppa-summary
+```
+
+The summaries compare designs with matching interfaces, timing, and arithmetic parameters. They include area × delay and percentage differences from the inferred implementation when available. A Pareto flag marks designs for which no peer improves area, delay, or power without worsening another metric. Failed cases stay visible. Groups with failures or only one candidate receive no Pareto flags.
 
 ### Individual benchmark tops
 
@@ -434,7 +460,7 @@ done
 
 ### Sky130 estimates
 
-These results use Veryl 0.23.0 with the [synthesis matrix](#synthesis-matrix). The RTL SHA-256 prefix in `report.json` is `14feae1e2c02`. The estimator uses `sky130_fd_sc_hd` at `tt_025C_1v80` with an FO4 approximation and zero wire load. Power assumes 100 MHz and 0.10 switching activity. Area, delay, and power are tool estimates for these benchmark configurations. [Veryl synthesizer](https://doc.veryl-lang.org/book/06_development_environment/17_synthesizer.html)
+These results use Veryl 0.23.0 with the [synthesis matrix](#synthesis-matrix). The RTL SHA-256 prefix in `report.json` is `49fba341ace7`. The estimator uses `sky130_fd_sc_hd` at `tt_025C_1v80` with an FO4 approximation and zero wire load. Power assumes 100 MHz and 0.10 switching activity. Area, delay, and power are tool estimates for these benchmark configurations. [Veryl synthesizer](https://doc.veryl-lang.org/book/06_development_environment/17_synthesizer.html)
 
 #### 16-bit combinational adders
 
@@ -474,9 +500,23 @@ The array had the lowest estimated area and power. Wallace and Dadda had shorter
 
 Delay is the estimated critical path within a clock cycle. The reported power assumes the same clock and activity for each implementation. Energy per multiplication also depends on the transaction rate and workload.
 
+#### Floating-point multiplier estimates
+
+These combinational FP32 estimates include unpacking, the 24 × 24 significand product, normalization, rounding, and exception flags. Run the matrix with `--match fp_mul_32` to reproduce this comparison.
+
+| `KIND` | Cells | Area (µm²) | Delay (ns) | Power (µW) |
+| --- | ---: | ---: | ---: | ---: |
+| `INFERRED` | 4419 | 32255.00 | 9.89 | 368.347 |
+| `ARRAY` | 3817 | 28265.00 | 13.27 | 320.091 |
+| `WALLACE` | 4121 | 30188.75 | 9.71 | 342.837 |
+| `DADDA` | 4044 | 29588.75 | 9.67 | 334.909 |
+| `BOOTH4` | 4016 | 30403.75 | 9.70 | 355.048 |
+
+In this run, Dadda had the shortest estimated combinational delay. The array used the least area and power. With `LATENCY = 3`, the array's estimated delay was 6.38 ns and the other four implementations each measured 4.15 ns.
+
 #### Floating-point pipeline estimates
 
-These binary32 tops expose all flags and valid ports. All accept one independent operation per clock. Latency 1 registers the combinational result and provides the baseline. The table reports the estimated longest path within one cycle.
+These binary32 tops expose all flags and valid ports. The multiply rows use `KIND = INFERRED`. All accept one independent operation per clock. Latency 1 registers the combinational result and provides the baseline. The table reports the estimated longest path within one cycle.
 
 | Operation | Latency (cycles) | Flip-flops | Area (µm²) | Delay (ns) | Power (µW) |
 | --- | ---: | ---: | ---: | ---: | ---: |

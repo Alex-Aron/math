@@ -6,16 +6,25 @@
 /// bits cover the sum without overflow or intermediate rounding. Use a
 /// fixed_rescale on the output to quantize once after accumulation.
 pub module dot_product #(
-    param A_WIDTH : u32               = 8                          ,
-    param B_WIDTH : u32               = 8                          ,
-    param COUNT   : u32               = 4                          ,
-    param A_SIGNED: bbool             = false                      ,
-    param B_SIGNED: bbool             = false                      ,
-    param KIND    : mul_pkg::mul_kind = mul_pkg::mul_kind::INFERRED,
+    /// Width of each first factor in bits (at least one).
+    param A_WIDTH: u32 = 8,
+    /// Width of each second factor in bits (at least one).
+    param B_WIDTH: u32 = 8,
+    /// Number of terms (at least one).
+    param COUNT: u32 = 4,
+    /// Interpret `a` as two's complement when true.
+    param A_SIGNED: bbool = false,
+    /// Interpret `b` as two's complement when true.
+    param B_SIGNED: bbool = false,
+    /// Combinational multiplier architecture selected at elaboration.
+    param KIND: mul_pkg::mul_kind = mul_pkg::mul_kind::INFERRED,
 ) (
-    a    : input  logic<A_WIDTH>                           [COUNT],
-    b    : input  logic<B_WIDTH>                           [COUNT],
-    o_sum: output logic<A_WIDTH + B_WIDTH + $clog2(COUNT)>        ,
+    /// First factors, one per lane.
+    a: input logic<A_WIDTH> [COUNT],
+    /// Second factors, one per lane.
+    b: input logic<B_WIDTH> [COUNT],
+    /// Full-precision sum of the lane products.
+    o_sum: output logic<A_WIDTH + B_WIDTH + $clog2(COUNT)>,
 ) {
     var products: logic<A_WIDTH + B_WIDTH> [COUNT];
     for lane in 0..COUNT :multiply {

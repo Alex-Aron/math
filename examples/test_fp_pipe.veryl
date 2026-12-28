@@ -1,9 +1,10 @@
 // Connect both prototypes through generic bounds. Pack flags in the same
 // order as fp_test_case, including the unused divide-by-zero position.
 module fp_pipe_case::<ADD: pipe_fp_add_sub, MUL: pipe_fp_multiplier> #(
-    param EXP_WIDTH : u32 = 3,
-    param FRAC_WIDTH: u32 = 2,
-    param LATENCY   : u32 = 3,
+    param EXP_WIDTH : u32               = 3                          ,
+    param FRAC_WIDTH: u32               = 2                          ,
+    param LATENCY   : u32               = 3                          ,
+    param KIND      : mul_pkg::mul_kind = mul_pkg::mul_kind::INFERRED,
 ) (
     clk       : input  clock                            ,
     rst       : input  reset                            ,
@@ -40,6 +41,7 @@ module fp_pipe_case::<ADD: pipe_fp_add_sub, MUL: pipe_fp_multiplier> #(
         o_inexact  : inexact[0]  ,
     );
     inst multiply: MUL #(
+        KIND      : KIND      ,
         EXP_WIDTH : EXP_WIDTH ,
         FRAC_WIDTH: FRAC_WIDTH,
         LATENCY   : LATENCY   ,
@@ -63,9 +65,13 @@ module fp_pipe_case::<ADD: pipe_fp_add_sub, MUL: pipe_fp_multiplier> #(
 
 #[test(test_fp_pipe)]
 module test_fp_pipe {
-    const CASES    : u32         = 6;
-    const DEPTHS   : u32 [CASES] = '{1, 2, 3, 4, 5, 8};
-    const MAX_DEPTH: u32         = 8;
+    const CASES : u32         = 6;
+    const DEPTHS: u32 [CASES] = '{1, 2, 3, 4, 5, 8};
+    import mul_pkg::mul_kind;
+    const KINDS    : mul_kind [CASES] = '{
+        mul_kind::INFERRED, mul_kind::ARRAY, mul_kind::WALLACE, mul_kind::DADDA, mul_kind::BOOTH4, mul_kind::INFERRED,
+    };
+    const MAX_DEPTH: u32              = 8;
     inst clk: $tb::clock_gen;
     inst rst: $tb::reset_gen ( clk );
     var a              : logic<6>                    ;
@@ -98,6 +104,7 @@ module test_fp_pipe {
     for i in 0..CASES :depth {
         inst pipe: fp_pipe_case::<fp_pipe_add_sub, fp_pipe_mul> #(
             LATENCY: DEPTHS[i],
+            KIND   : KINDS[i] ,
         ) (
             clk                   ,
             rst                   ,

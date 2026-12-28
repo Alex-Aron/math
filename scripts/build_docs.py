@@ -56,7 +56,10 @@ def group_modules(rows):
         from_source("Division", "div"),
         from_source("Square Roots", "sqrt"),
         from_source("Fixed Point", "fixed"),
-        from_source("Floating Point", "fp"),
+        Section("Floating Point", [], (
+            from_source("Combinational", "fp/comb"),
+            from_source("Registered", "fp/registered"),
+        )),
         from_source("Reductions", "reduce"),
         from_source("DSP", "dsp"),
         primitives,
@@ -64,19 +67,20 @@ def group_modules(rows):
     )
 
 
-def render_sections(sections, rows, level):
+def render_sections(sections, rows, level, prefix=""):
     parts = []
     for section in sections:
-        content = render_sections(section.children, rows, level + 1)
+        anchor = prefix + section.anchor
+        content = render_sections(section.children, rows, level + 1, anchor + "-")
         if section.modules:
             body = "\n".join(rows[page] for page in section.modules)
             content = f'<table class="table_list"><tbody>\n{body}\n</tbody></table>\n' + content
         if content:
-            parts.append(f'<h{level} id="{section.anchor}">{section.title}</h{level}>\n{content}')
+            parts.append(f'<h{level} id="{anchor}">{section.title}</h{level}>\n{content}')
     return "\n".join(parts)
 
 
-def render_sidebar(sections, *, iframe):
+def render_sidebar(sections, *, iframe, prefix=""):
     # The iframe is mdBook's fallback when the sidebar script is disabled.
     target = ' target="_parent"' if iframe else ""
 
@@ -90,9 +94,10 @@ def render_sidebar(sections, *, iframe):
     groups = []
     for section in sections:
         modules = "".join(item(link(page, Path(page).stem)) for page in section.modules)
-        subgroups = render_sidebar(section.children, iframe=iframe)
+        anchor = prefix + section.anchor
+        subgroups = render_sidebar(section.children, iframe=iframe, prefix=anchor + "-")
         if modules or subgroups:
-            label = link(f"modules.html#{section.anchor}", section.title)
+            label = link(f"modules.html#{anchor}", section.title)
             label += '<a class="chapter-fold-toggle"><div>❱</div></a>'
             children = f'<ol class="section">{modules}{subgroups}</ol>'
             groups.append(item(label, children, expanded=iframe or bool(subgroups)))

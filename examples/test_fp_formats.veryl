@@ -64,6 +64,20 @@ module test_fp_formats {
         $assert(fp_pkg::width(fp_pkg::BF16) == 16, "width fp_pkg::BF16 = %d", fp_pkg::width(fp_pkg::BF16));
         $assert(fp_pkg::width(fp_pkg::FP32) == 32, "width fp_pkg::FP32 = %d", fp_pkg::width(fp_pkg::FP32));
         $assert(fp_pkg::width(fp_pkg::FP64) == 64, "width fp_pkg::FP64 = %d", fp_pkg::width(fp_pkg::FP64));
+        $assert(fp_pkg::bias(fp_pkg::FP16) == 15 && fp_pkg::precision(fp_pkg::FP16) == 11, "FP16 fields");
+        $assert(fp_pkg::bias(fp_pkg::BF16) == 127 && fp_pkg::precision(fp_pkg::BF16) == 8, "BF16 fields");
+        $assert(fp_pkg::bias(fp_pkg::FP32) == 127 && fp_pkg::precision(fp_pkg::FP32) == 24, "FP32 fields");
+        $assert(fp_pkg::bias(fp_pkg::FP64) == 1023 && fp_pkg::precision(fp_pkg::FP64) == 53, "FP64 fields");
+        $assert(fp_pkg::inf(fp_pkg::FP16) == 64'h7c00 && fp_pkg::qnan(fp_pkg::FP16) == 64'h7e00, "FP16 specials");
+        $assert(fp_pkg::inf(fp_pkg::BF16) == 64'h7f80 && fp_pkg::qnan(fp_pkg::BF16) == 64'h7fc0, "BF16 specials");
+        $assert(
+            fp_pkg::inf(fp_pkg::FP32) == 64'h7f800000 && fp_pkg::qnan(fp_pkg::FP32) == 64'h7fc00000,
+            "FP32 specials",
+        );
+        $assert(
+            fp_pkg::inf(fp_pkg::FP64) == 64'h7ff0000000000000 && fp_pkg::qnan(fp_pkg::FP64) == 64'h7ff8000000000000,
+            "FP64 specials",
+        );
         $finish();
     }
 }

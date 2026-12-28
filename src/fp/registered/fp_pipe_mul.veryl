@@ -13,25 +13,41 @@
 /// unpacking and classification. Higher latencies delay the rounded result.
 pub module fp_pipe_mul for pipe_fp_multiplier #(
     /// Named format from fp_pkg. Explicit width parameters override its defaults.
-    param FORMAT    : fp_pkg::fp = fp_pkg::FP32              ,
-    param EXP_WIDTH : u32        = fp_pkg::exp_width(FORMAT) ,
-    param FRAC_WIDTH: u32        = fp_pkg::frac_width(FORMAT),
-    param LATENCY   : u32        = 3                         ,
+    param FORMAT: fp_pkg::fp = fp_pkg::FP32,
+    /// Stored exponent bits (2 through 11). Overrides the format's exponent width.
+    param EXP_WIDTH: u32 = fp_pkg::exp_width(FORMAT),
+    /// Stored fraction bits (2 through 52). Overrides the format's fraction width.
+    param FRAC_WIDTH: u32 = fp_pkg::frac_width(FORMAT),
+    /// Cycles from input sampling to downstream capture. Must be at least one.
+    param LATENCY: u32 = 3,
+    /// Architecture for the exact unsigned significand product. Defaults to inferred.
+    param KIND: mul_pkg::mul_kind = mul_pkg::mul_kind::INFERRED,
 ) (
-    clk        : input  clock                                   ,
-    rst        : input  reset                                   ,
-    i_valid    : input  logic                             = 1'b1,
-    a          : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>       ,
-    b          : input  logic<1 + EXP_WIDTH + FRAC_WIDTH>       ,
-    o_valid    : output logic                             = _   ,
-    o_result   : output logic<1 + EXP_WIDTH + FRAC_WIDTH>       ,
-    o_invalid  : output logic                                   ,
-    o_overflow : output logic                                   ,
-    o_underflow: output logic                                   ,
-    o_inexact  : output logic                                   ,
+    /// Sampling clock.
+    clk: input clock,
+    /// Flush pending validity according to `[build].reset_type`.
+    rst: input reset,
+    /// High for a valid input sample. Defaults high for continuous streams.
+    i_valid: input logic = 1'b1,
+    /// First packed floating-point operand.
+    a: input logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Second packed floating-point operand.
+    b: input logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// High when the output and any associated flags are valid.
+    o_valid: output logic = _,
+    /// Packed result rounded to nearest, ties to even.
+    o_result: output logic<1 + EXP_WIDTH + FRAC_WIDTH>,
+    /// Signaling NaN input or invalid arithmetic operation.
+    o_invalid: output logic,
+    /// Rounded magnitude exceeds the finite range.
+    o_overflow: output logic,
+    /// Inexact result with a zero exponent after rounding.
+    o_underflow: output logic,
+    /// Finite rounding loss or overflow.
+    o_inexact: output logic,
 ) {
     const PRECISION       : u32 = FRAC_WIDTH + 1;
-    const EXP_BITS        : u32 = EXP_WIDTH + 7;
+    const EXP_BITS        : u32 = fp_internal_pkg::exp_bits(EXP_WIDTH);
     const PRODUCT_BITS    : u32 = 2 * PRECISION;
     const SIGNIFICAND_BITS: u32 = FRAC_WIDTH + 4;
     const RESULT_BITS     : u32 = 1 + EXP_WIDTH + FRAC_WIDTH;
@@ -63,7 +79,6 @@ pub module fp_pipe_mul for pipe_fp_multiplier #(
         STAGES: PREPARE_STAGES             ,
     ) (
         clk                                     ,
-        rst                                     ,
         i_data: {sig_a, sig_b, exp_sum, special},
         o_data: prepared                        ,
     );
@@ -74,7 +89,8 @@ pub module fp_pipe_mul for pipe_fp_multiplier #(
     assign {mul_a, mul_b, mul_exp, mul_special} = prepared;
 
     var product: logic<PRODUCT_BITS>;
-    inst multiply: mul_inferred #(
+    inst multiply: full_mul #(
+        KIND              ,
         A_WIDTH: PRECISION,
         B_WIDTH: PRECISION,
     ) (
@@ -88,7 +104,6 @@ pub module fp_pipe_mul for pipe_fp_multiplier #(
         STAGES: PRODUCT_STAGES             ,
     ) (
         clk                                    ,
-        rst                                    ,
         i_data: {product, mul_exp, mul_special},
         o_data: multiplied                     ,
     );
@@ -114,7 +129,6 @@ pub module fp_pipe_mul for pipe_fp_multiplier #(
         STAGES: NORMALIZE_STAGES               ,
     ) (
         clk                                          ,
-        rst                                          ,
         i_data: {exponent, significand, norm_special},
         o_data: normalized                           ,
     );
@@ -123,43 +137,41 @@ pub module fp_pipe_mul for pipe_fp_multiplier #(
     var round_special: logic       <5>               ;
     assign {round_exp, round_sig, round_special} = normalized;
 
-    var result   : logic<RESULT_BITS>;
-    var overflow : logic             ;
-    var underflow: logic             ;
-    var inexact  : logic             ;
+    var result         : logic<RESULT_BITS>;
+    var overflow       : logic             ;
+    var underflow      : logic             ;
+    var inexact        : logic             ;
+    var product_sign   : logic             ;
+    var product_nan    : logic             ;
+    var product_inf    : logic             ;
+    var product_zero   : logic             ;
+    var product_invalid: logic             ;
+    assign {product_sign, product_nan, product_inf, product_zero, product_invalid} = round_special;
+
     inst pack: fp_round_pack #(
         EXP_WIDTH   ,
         FRAC_WIDTH  ,
     ) (
-        i_sign     : round_special[4],
-        i_exp      : round_exp       ,
-        i_sig      : round_sig       ,
-        i_nan      : round_special[3],
-        i_inf      : round_special[2],
-        i_zero     : round_special[1],
-        o_result   : result          ,
-        o_overflow : overflow        ,
-        o_underflow: underflow       ,
-        o_inexact  : inexact         ,
+        i_sign     : product_sign,
+        i_exp      : round_exp   ,
+        i_sig      : round_sig   ,
+        i_nan      : product_nan ,
+        i_inf      : product_inf ,
+        i_zero     : product_zero,
+        o_result   : result      ,
+        o_overflow : overflow    ,
+        o_underflow: underflow   ,
+        o_inexact  : inexact     ,
     );
     var rounded: logic<RESULT_BITS + 4>;
     inst round_reg: fp_pipe_reg #(
         WIDTH : RESULT_BITS + 4,
         STAGES: ROUND_STAGES   ,
     ) (
-        clk                                                             ,
-        rst                                                             ,
-        i_data: {result, round_special[0], overflow, underflow, inexact},
-        o_data: rounded                                                 ,
+        clk                                                            ,
+        i_data: {result, product_invalid, overflow, underflow, inexact},
+        o_data: rounded                                                ,
     );
     assign {o_result, o_invalid, o_overflow, o_underflow, o_inexact} = rounded;
-    inst valid_reg: fp_pipe_reg #(
-        WIDTH : 1      ,
-        STAGES: LATENCY,
-    ) (
-        clk            ,
-        rst            ,
-        i_data: i_valid,
-        o_data: o_valid,
-    );
+    inst valid_reg: fp_pipe_valid #( LATENCY ) ( clk, rst, i_valid, o_valid );
 }

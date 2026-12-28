@@ -7,19 +7,33 @@
 /// for r, and sets o_overflow. The exception flags are mutually exclusive.
 /// Reset flushes validity. Data and flags hold under output backpressure.
 pub proto module iter_divider #(
-    param WIDTH : u32   = 16   ,
+    /// Operand, quotient, and remainder width in bits (at least one).
+    param WIDTH: u32 = 16,
+    /// Use two's-complement division with truncation toward zero.
     param SIGNED: bbool = false,
 ) (
-    clk       : input  clock       ,
-    rst       : input  reset       ,
-    i_valid   : input  logic       ,
-    o_ready   : output logic       ,
-    a         : input  logic<WIDTH>,
-    b         : input  logic<WIDTH>,
-    o_valid   : output logic       ,
-    i_ready   : input  logic       ,
-    q         : output logic<WIDTH>,
-    r         : output logic<WIDTH>,
-    o_div_zero: output logic       ,
-    o_overflow: output logic       ,
+    /// Sampling clock.
+    clk: input clock,
+    /// Flush pending validity according to `[build].reset_type`.
+    rst: input reset,
+    /// High when the dividend and divisor are valid.
+    i_valid: input logic,
+    /// High when a new division can be accepted.
+    o_ready: output logic,
+    /// Dividend.
+    a: input logic<WIDTH>,
+    /// Divisor.
+    b: input logic<WIDTH>,
+    /// High when the output and any associated flags are valid.
+    o_valid: output logic,
+    /// High when the consumer can accept the pending result.
+    i_ready: input logic,
+    /// Quotient. Returns all ones on division by zero.
+    q: output logic<WIDTH>,
+    /// Remainder. Returns the dividend on division by zero.
+    r: output logic<WIDTH>,
+    /// Divisor was zero.
+    o_div_zero: output logic,
+    /// Signed minimum divided by −1.
+    o_overflow: output logic,
 );

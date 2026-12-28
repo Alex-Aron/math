@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Check the exported floating-point datapaths with Icarus and exact rational arithmetic."""
+"""Check the exported floating-point datapaths with exact rational arithmetic."""
 
+import argparse
 from fractions import Fraction
 from itertools import product
 from pathlib import Path
@@ -116,7 +117,7 @@ class Binary:
             yield rng.getrandbits(self.width), rng.getrandbits(self.width)
 
 
-def make_testbench(exponent, fraction):
+def make_testbench(exponent, fraction, kind=None):
     preset = PRESETS.get((exponent, fraction))
     params = f".FORMAT(math_fp_pkg::{preset})" if preset else ".EXP_WIDTH(E), .FRAC_WIDTH(F)"
     yield f"module tb; localparam E = {exponent}, F = {fraction}, W = 1 + E + F; logic [W-1:0] a, b;"
@@ -127,17 +128,20 @@ def make_testbench(exponent, fraction):
         ("mul", "mul", ""),
         ("div", "div", ".o_div_zero(div[3]),"),
     ):
+        op_params = params
+        if op == "mul" and kind:
+            op_params += f", .KIND(math_mul_pkg::mul_kind_{kind})"
         yield f"wire [W+4:0] {op};"
         if op != "div":
             yield f"assign {op}[3] = 1'b0;"
-        yield f"""math_fp_{module} #({params}) dut_{op} (
+        yield f"""math_fp_{module} #({op_params}) dut_{op} (
             .a, .b, {extra} .o_result({op}[W+4:5]), .o_invalid({op}[4]),
             .o_overflow({op}[2]), .o_underflow({op}[1]), .o_inexact({op}[0]));"""
         if op != "div":
             yield f"""wire [W+4:0] pipe_{op};
                 wire valid_{op};
                 assign pipe_{op}[3] = 1'b0;
-                math_fp_pipe_{module} #({params}) pipeline_{op} (
+                math_fp_pipe_{module} #({op_params}) pipeline_{op} (
                     .clk, .rst, .i_valid, .o_valid(valid_{op}), .a, .b, {extra}
                     .o_result(pipe_{op}[W+4:5]), .o_invalid(pipe_{op}[4]),
                     .o_overflow(pipe_{op}[2]), .o_underflow(pipe_{op}[1]), .o_inexact(pipe_{op}[0]));"""
@@ -155,61 +159,72 @@ def make_testbench(exponent, fraction):
             tick();
             rst = 1;
             fd = $fopen("pairs.txt", "r");
-            while ($fscanf(fd, "%h %h", a, b) == 2) begin
-                i_valid = 1;
+            while ($fscanf(fd, "%h %h %b %b", a, b, rst, i_valid) == 4) begin
                 tick();
                 $display("%h %h %h %h %h %b%b%b %h %h %h", add, sub, mul, div, cmp,
                          valid_add, valid_sub, valid_mul, pipe_add, pipe_sub, pipe_mul);
             end
-            i_valid = 0;
-            repeat (3) begin
-                tick();
-                $display("- - - - - %b%b%b %h %h %h", valid_add, valid_sub, valid_mul,
-                         pipe_add, pipe_sub, pipe_mul);
-            end
+            $fclose(fd);
         end
     endmodule"""
 
 
-def check(directory, exponent, fraction):
+def check(directory, exponent, fraction, verilator=False, kind=None):
     fmt = Binary(exponent, fraction)
     pairs = list(fmt.pairs())
-    (directory / "pairs.txt").write_text("".join(f"{a:x} {b:x}\n" for a, b in pairs))
-    (directory / "tb.sv").write_text("\n".join(make_testbench(exponent, fraction)))
-    fp = directory / "target/fp"
-    package = fp / "fp_pkg.sv"
-    sources = sorted(set(fp.glob("*.sv")) - {package})
-    compile_rtl = subprocess.run(
-        ["iverilog", "-g2012", "-s", "tb", "-o", "sim", package, "tb.sv", "target/mul/comb/mul_inferred.sv", *sources],
-        cwd=directory, stderr=subprocess.PIPE, text=True,
-    )
+    # Drive two pending operations into reset, then insert a bubble and
+    # replay every reference pair back-to-back. Reset is active low.
+    stream = [(fmt.inf, 0, 1, 1), (1, 1, 1, 1), (0, 0, 0, 1),
+              (fmt.nan, 1, 1, 1), (0, 0, 1, 0)]
+    stream.extend((a, b, 1, 1) for a, b in pairs)
+    stream.extend([(0, 0, 1, 0)] * 3)
+    (directory / "pairs.txt").write_text("".join(
+        f"{a:x} {b:x} {rst} {valid}\n" for a, b, rst, valid in stream
+    ))
+    (directory / "tb.sv").write_text("\n".join(make_testbench(exponent, fraction, kind)))
+    if verilator:
+        build = ["verilator", "--binary", "--timing", "-j", "2", "--top-module", "tb",
+                 "-F", "math.f", "tb.sv"]
+        simulate = ["obj_dir/Vtb"]
+    else:
+        build = ["iverilog", "-g2012", "-s", "tb", "-o", "sim", "-f", "math.f", "tb.sv"]
+        simulate = ["vvp", "sim"]
+    compile_rtl = subprocess.run(build, cwd=directory, capture_output=True, text=True)
     if compile_rtl.returncode:
-        raise RuntimeError(compile_rtl.stderr)
-    output = subprocess.check_output(["vvp", "sim"], cwd=directory, text=True, timeout=120)
-    rows = [row.split() for row in output.splitlines()]
-    # Sample after the rising edge. A three-register pipeline presents the
-    # first output after edge 2, ready for downstream capture at edge 3.
-    for i, row in enumerate(rows):
-        valid = "111" if 2 <= i < len(pairs) + 2 else "000"
-        if row[5] != valid:
-            raise AssertionError(f"E={exponent} F={fraction} edge={i} valid={row[5]} expected={valid}")
-    for i, ((a, b), row) in enumerate(zip(pairs, rows[:-3], strict=True)):
+        raise RuntimeError(compile_rtl.stdout + compile_rtl.stderr)
+    output = subprocess.check_output(simulate, cwd=directory, text=True, timeout=120)
+    rows = [row.split() for row in output.splitlines() if not row.startswith("- ")]
+    # Sample after each rising edge. The three-register pipeline presents
+    # data after edge 2 for downstream capture at edge 3.
+    pending = [None, None]
+    for i, ((a, b, rst, valid), row) in enumerate(zip(stream, rows, strict=True)):
+        if not rst:
+            pending = [None, None]
+        pending.append(row[:3] if rst and valid else None)
+        expected_stream = pending.pop(0)
+        valid_bits = "111" if expected_stream is not None else "000"
+        if row[5] != valid_bits:
+            raise AssertionError(f"E={exponent} F={fraction} edge={i} valid={row[5]} expected={valid_bits}")
+        if expected_stream is not None and row[6:] != expected_stream:
+            raise AssertionError(f"pipeline E={exponent} F={fraction} edge={i} seed={SEED} "
+                                 f"expected add,sub,mul={expected_stream} actual={row[6:]}")
         for op, actual in zip(("add", "sub", "mul", "div", "compare"), row[:5], strict=True):
             bits, flags = fmt.reference(op, a, b)
             expected = (bits << 5) | flags
             if "x" in actual or "z" in actual or int(actual, 16) != expected:
                 raise AssertionError(f"{op} E={exponent} F={fraction} seed={SEED} a={a:x} b={b:x} "
                                      f"expected result|flags={expected:x} actual={actual}")
-        if rows[i + 2][6:] != row[:3]:
-            raise AssertionError(f"pipeline E={exponent} F={fraction} seed={SEED} a={a:x} b={b:x} "
-                                 f"expected add,sub,mul={row[:3]} actual={rows[i + 2][6:]}")
-    print(f"E={exponent} F={fraction}: {len(pairs)} pairs passed combinational and pipeline checks "
+    print(f"E={exponent} F={fraction} KIND={kind or 'INFERRED'}: {len(pairs)} pairs passed combinational and pipeline checks "
           f"(seed {SEED})", flush=True)
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verilator", action="store_true", help="simulate with Verilator instead of Icarus")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temporary:
         directory = Path(temporary)
         subprocess.run(["veryl", "build", "--quiet", "--out-dir", directory], cwd=ROOT, check=True)
         for exponent, fraction in FORMATS:
-            check(directory, exponent, fraction)
+            check(directory, exponent, fraction, args.verilator)
+        check(directory, 5, 10, args.verilator, kind="DADDA")

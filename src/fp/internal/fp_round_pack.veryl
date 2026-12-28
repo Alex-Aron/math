@@ -5,18 +5,18 @@ module fp_round_pack #(
     param EXP_WIDTH : u32 = 8 ,
     param FRAC_WIDTH: u32 = 23,
 ) (
-    i_sign     : input  logic                                   ,
-    i_exp      : input  signed logic<EXP_WIDTH + 7>             ,
-    i_sig      : input  logic       <FRAC_WIDTH + 4>            ,
-    i_nan      : input  logic                                   ,
-    i_inf      : input  logic                                   ,
-    i_zero     : input  logic                                   ,
-    o_result   : output logic       <1 + EXP_WIDTH + FRAC_WIDTH>,
-    o_overflow : output logic                                   ,
-    o_underflow: output logic                                   ,
-    o_inexact  : output logic                                   ,
+    i_sign     : input  logic                                             ,
+    i_exp      : input  signed logic<fp_internal_pkg::exp_bits(EXP_WIDTH)>,
+    i_sig      : input  logic       <FRAC_WIDTH + 4>                      ,
+    i_nan      : input  logic                                             ,
+    i_inf      : input  logic                                             ,
+    i_zero     : input  logic                                             ,
+    o_result   : output logic       <1 + EXP_WIDTH + FRAC_WIDTH>          ,
+    o_overflow : output logic                                             ,
+    o_underflow: output logic                                             ,
+    o_inexact  : output logic                                             ,
 ) {
-    const EW     : u32                           = EXP_WIDTH + 7;
+    const EW     : u32                           = fp_internal_pkg::exp_bits(EXP_WIDTH);
     const SW     : u32                           = FRAC_WIDTH + 4;
     const MAX_EXP: logic<EXP_WIDTH>              = '1;
     const QUIET  : logic<FRAC_WIDTH>             = (1 as FRAC_WIDTH) << (FRAC_WIDTH - 1);

@@ -8,18 +8,29 @@
 /// the output range. SATURATE clamps that value, otherwise it wraps modulo
 /// 2**O_WIDTH. o_result has O_WIDTH bits.
 pub module fixed_rescale #(
-    param I_WIDTH : u32                   = 16                                 ,
-    param O_WIDTH : u32                   = 16                                 ,
-    param I_FRAC  : u32                   = 8                                  ,
-    param O_FRAC  : u32                   = 8                                  ,
-    param I_SIGNED: bbool                 = false                              ,
-    param O_SIGNED: bbool                 = false                              ,
-    param ROUND   : fixed_pkg::round_kind = fixed_pkg::round_kind::NEAREST_EVEN,
-    param SATURATE: bbool                 = true                               ,
+    /// Positive input width in bits.
+    param I_WIDTH: u32 = 16,
+    /// Positive output width in bits.
+    param O_WIDTH: u32 = 16,
+    /// Input fractional bits, from zero through `I_WIDTH`.
+    param I_FRAC: u32 = 8,
+    /// Output fractional bits, from zero through `O_WIDTH`.
+    param O_FRAC: u32 = 8,
+    /// Interpret the input as two's complement.
+    param I_SIGNED: bbool = false,
+    /// Select a two's-complement output range.
+    param O_SIGNED: bbool = false,
+    /// Rounding policy applied before range handling.
+    param ROUND: fixed_pkg::round_kind = fixed_pkg::round_kind::NEAREST_EVEN,
+    /// Clamp out-of-range results when true or wrap them when false.
+    param SATURATE: bbool = true,
 ) (
-    i_value   : input  logic<I_WIDTH>,
-    o_result  : output logic<O_WIDTH>,
-    o_overflow: output logic         ,
+    /// Scaled input integer.
+    i_value: input logic<I_WIDTH>,
+    /// Rescaled and rounded output integer.
+    o_result: output logic<O_WIDTH>,
+    /// Rounded value lies outside the output range.
+    o_overflow: output logic,
 ) {
     import fixed_pkg::round_kind;
     const LEFT : u32 = if O_FRAC >= I_FRAC ? O_FRAC - I_FRAC : 0;

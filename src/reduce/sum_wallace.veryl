@@ -5,12 +5,17 @@
 /// WIDTH + ceil(log2(COUNT)) result bits cover every possible sum.
 /// A Wallace carry-save tree reduces three rows at a time.
 pub module sum_wallace #(
-    param WIDTH : u32   = 16   ,
-    param COUNT : u32   = 4    ,
+    /// Term width in bits (at least one).
+    param WIDTH: u32 = 16,
+    /// Number of terms (at least one).
+    param COUNT: u32 = 4,
+    /// Use two's complement for all terms and the sum.
     param SIGNED: bbool = false,
 ) (
-    i_terms: input  logic<WIDTH>                 [COUNT],
-    o_sum  : output logic<WIDTH + $clog2(COUNT)>        ,
+    /// Equal-width terms to add.
+    i_terms: input logic<WIDTH> [COUNT],
+    /// Exact sum including growth bits.
+    o_sum: output logic<WIDTH + $clog2(COUNT)>,
 ) {
     const OUT_WIDTH: u32                      = WIDTH + $clog2(COUNT);
     var   rows     : logic<OUT_WIDTH> [COUNT];

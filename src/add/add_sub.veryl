@@ -5,17 +5,27 @@
 /// and o_borrow reports unsigned borrow on subtraction. The inactive flag is
 /// zero. o_overflow reports signed two's-complement overflow in either mode.
 pub module add_sub #(
-    param WIDTH: u32                   = 16                             ,
-    param KIND : adder_pkg::adder_kind = adder_pkg::adder_kind::INFERRED,
+    /// Operand and result width in bits (at least one).
+    param WIDTH: u32 = 16,
+    /// Carry-propagate adder architecture.
+    param KIND: adder_pkg::adder_kind = adder_pkg::adder_kind::INFERRED,
 ) (
-    a         : input  logic<WIDTH>    ,
-    b         : input  logic<WIDTH>    ,
-    i_subtract: input  logic           ,
-    i_cin     : input  logic        = 0,
-    o_result  : output logic<WIDTH>    ,
-    o_carry   : output logic           ,
-    o_borrow  : output logic           ,
-    o_overflow: output logic           ,
+    /// First addend or minuend.
+    a: input logic<WIDTH>,
+    /// Second addend or subtrahend.
+    b: input logic<WIDTH>,
+    /// Select subtraction when high or addition when low.
+    i_subtract: input logic,
+    /// Carry-in for addition or borrow-in for subtraction. Defaults to zero.
+    i_cin: input logic = 0,
+    /// Low `WIDTH` bits of the result.
+    o_result: output logic<WIDTH>,
+    /// Unsigned carry on addition, zero on subtraction.
+    o_carry: output logic,
+    /// Unsigned borrow on subtraction, zero on addition.
+    o_borrow: output logic,
+    /// Signed overflow for the selected operation.
+    o_overflow: output logic,
 ) {
     let b_effective: logic<WIDTH>     = b ^ {i_subtract repeat WIDTH};
     let carry_in   : logic            = i_cin ^ i_subtract;
